@@ -466,6 +466,8 @@
 - `GET /api/scans/{id}`
 - `GET /api/scans/{id}/download`
 
+`GET /api/scan/diagnose` 返回扫描环境诊断，用于解释“未发现扫描仪”：`scanimage_ok`、SANE 后端列表、已装扫描相关软件包、容器可见的 USB 设备、`scanimage -L` 与 `sane-find-scanner` 原始输出，以及一句可执行的 `advice`。
+
 ### 共享
 
 - `GET /api/admin/sharing`：返回访问地址配置和每台打印机的 PPD / RAW / Web 连接地址

@@ -989,6 +989,52 @@ table.table {
   font-size: 13.5px;
 }
 
+/* ---------- Scan diagnostics ---------- */
+.scan-diagnosis {
+  margin: 4px 16px 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(127, 127, 127, 0.06);
+}
+
+.scan-diagnosis-advice {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-1);
+}
+
+.scan-diagnosis summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.scan-diagnosis-list {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 6px 12px;
+  margin: 12px 0 0;
+  font-size: 12.5px;
+}
+
+.scan-diagnosis-list dt {
+  color: var(--text-3);
+}
+
+.scan-diagnosis-list dd {
+  margin: 0;
+  color: var(--text-1);
+  word-break: break-word;
+}
+
+.scan-diagnosis-output {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
 /* ---------- Admin ---------- */
 .admin-shell {
   display: grid;

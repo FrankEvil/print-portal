@@ -45,6 +45,8 @@ RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR
     libreoffice-impress-nogui \
     sane-utils \
     sane-airscan \
+    libusb-0.1-4 \
+    usbutils \
     libnss-mdns \
     inotify-tools \
     ca-certificates \

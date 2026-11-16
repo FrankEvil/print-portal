@@ -43,8 +43,9 @@
 - [x] USB/IPP/mDNS 打印机发现（CUPS lpinfo）
 - [x] 自动匹配驱动并创建 PPD+RAW 队列
 - [x] 扫描仪发现（`scanimage -L`，P1 收尾项）
-- [x] 扫描 PDF/JPEG/PNG（代码完成；USB 扫描依赖 brscan4，容器内驱动验证待做）
+- [x] 扫描 PDF/JPEG/PNG（网络扫描开箱可用；USB 扫描通过“管理 → 驱动”上传 brscan4 `.deb` 后可用）
 - [x] 扫描预览/下载
+- [x] 扫描环境诊断（`GET /api/scan/diagnose`：SANE 后端、USB 设备、已装驱动包，给出可执行建议）
 
 ### 驱动管理
 

@@ -993,8 +993,10 @@ type Scanner struct {
 
 var scanLineRE = regexp.MustCompile("device `([^']+)' is a (.+)")
 
-func parseScannerLines(out string) []Scanner {
-	var scanners []Scanner
+// ParseScannerLines extracts scanners from `scanimage -L` output.
+func ParseScannerLines(out string) []Scanner {
+	// Non-nil so callers that serialise the result get [] instead of null.
+	scanners := []Scanner{}
 	for _, line := range strings.Split(out, "\n") {
 		m := scanLineRE.FindStringSubmatch(line)
 		if m == nil {
@@ -1003,6 +1005,10 @@ func parseScannerLines(out string) []Scanner {
 		scanners = append(scanners, Scanner{Name: strings.TrimSpace(m[2]), URI: strings.TrimSpace(m[1])})
 	}
 	return scanners
+}
+
+func parseScannerLines(out string) []Scanner {
+	return ParseScannerLines(out)
 }
 
 func (c *Client) ListScanners(ctx context.Context) ([]Scanner, error) {

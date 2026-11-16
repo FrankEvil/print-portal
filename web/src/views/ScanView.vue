@@ -1,15 +1,22 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, apiUrl } from '../api'
 import { toast } from '../toast'
 import { mergeArray } from '../utils/refresh'
-import type { ScanJob, Scanner } from '../types'
+import type { ScanDiagnosis, ScanJob, Scanner } from '../types'
 import StatusBadge from '../components/StatusBadge.vue'
 
 const scanners = ref<Scanner[]>([])
 const selected = ref('')
 const loading = ref(false)
 const scanning = ref(false)
+const diagnosis = ref<ScanDiagnosis | null>(null)
+const diagnosisLoading = ref(false)
+const packageSummary = computed(() => {
+  const entries = Object.entries(diagnosis.value?.packages || {})
+  if (!entries.length) return '未读取到扫描相关软件包'
+  return entries.map(([name, version]) => `${name} ${version}`).join('、')
+})
 const result = ref<ScanJob | null>(null)
 
 const form = ref({
@@ -18,15 +25,33 @@ const form = ref({
   color_mode: 'color',
 })
 
+async function loadDiagnosis() {
+  diagnosisLoading.value = true
+  try {
+    diagnosis.value = await api.get<ScanDiagnosis>('/api/scan/diagnose')
+  } catch (e) {
+    toast.error((e as Error).message)
+  } finally {
+    diagnosisLoading.value = false
+  }
+}
+
 async function discover() {
   loading.value = true
   try {
     const res = await api.get<{ scanners: Scanner[] }>('/api/scanners')
     scanners.value = mergeArray(scanners.value, res.scanners || [], { force: true })
     if (!selected.value && scanners.value.length) selected.value = scanners.value[0].uri
-    toast.success(`发现 ${scanners.value.length} 台扫描仪`)
+    if (scanners.value.length) {
+      diagnosis.value = null
+      toast.success(`发现 ${scanners.value.length} 台扫描仪`)
+    } else {
+      await loadDiagnosis()
+      toast.error('未发现扫描仪，已生成环境诊断')
+    }
   } catch (e) {
     toast.error((e as Error).message)
+    await loadDiagnosis()
   } finally {
     loading.value = false
   }
@@ -97,8 +122,34 @@ onMounted(discover)
           </button>
         </div>
 
-        <div v-if="!scanners.length" class="empty">未发现扫描仪。请确认 SANE 驱动已安装，或网络扫描仪已开启。</div>
-        <div v-else class="job-list">
+        <div v-if="!scanners.length" class="empty">
+          <p>未发现扫描仪。请确认扫描仪已连接或网络扫描仪已开启。</p>
+          <button class="btn btn-ghost btn-sm" style="margin-top: 10px" :disabled="diagnosisLoading" @click="loadDiagnosis">
+            {{ diagnosisLoading ? '诊断中…' : '运行环境诊断' }}
+          </button>
+        </div>
+        <div v-if="diagnosis" class="scan-diagnosis">
+          <p v-if="diagnosis.advice" class="scan-diagnosis-advice">{{ diagnosis.advice }}</p>
+          <details>
+            <summary>诊断明细</summary>
+            <dl class="scan-diagnosis-list">
+              <dt>scanimage</dt>
+              <dd>{{ diagnosis.scanimage_ok ? '可用' : '不可用（sane-utils 未安装）' }}</dd>
+              <dt>SANE 后端</dt>
+              <dd>{{ diagnosis.backends.length ? diagnosis.backends.join('、') : '未读取到 dll.conf' }}</dd>
+              <dt>扫描相关软件包</dt>
+              <dd>{{ packageSummary }}</dd>
+              <dt>USB 设备</dt>
+              <dd v-if="diagnosis.usb_devices.length">{{ diagnosis.usb_devices.join(' / ') }}</dd>
+              <dd v-else>容器内看不到除根集线器外的 USB 设备</dd>
+              <dt>scanimage -L</dt>
+              <dd class="scan-diagnosis-output">{{ diagnosis.scanimage_output || '（无输出）' }}</dd>
+              <dt>sane-find-scanner</dt>
+              <dd class="scan-diagnosis-output">{{ diagnosis.sane_find_scanner || '（无输出）' }}</dd>
+            </dl>
+          </details>
+        </div>
+        <div v-if="scanners.length" class="job-list">
           <label v-for="s in scanners" :key="s.uri" class="job-item" style="cursor: pointer">
             <input v-model="selected" type="radio" :value="s.uri" />
             <div class="job-main">

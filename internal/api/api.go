@@ -162,6 +162,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/jobs/{id}/retry", s.handleRetryJob)
 	s.mux.HandleFunc("GET /api/scanners", s.handleScanners)
 	s.mux.HandleFunc("POST /api/scan", s.handleScan)
+	s.mux.HandleFunc("GET /api/scan/diagnose", s.handleScanDiagnose)
 	s.mux.HandleFunc("GET /api/scans/{id}", s.handleGetScan)
 	s.mux.HandleFunc("GET /api/scans/{id}/download", s.handleDownloadScan)
 

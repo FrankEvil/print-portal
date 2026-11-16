@@ -174,6 +174,17 @@ export interface Scanner {
   uri: string
 }
 
+export interface ScanDiagnosis {
+  scanimage_ok: boolean
+  scanimage_output: string
+  sane_find_scanner: string
+  backends: string[]
+  usb_devices: string[]
+  packages: Record<string, string>
+  scanners: Scanner[]
+  advice: string
+}
+
 export interface ScanJob {
   id: number
   scanner: string

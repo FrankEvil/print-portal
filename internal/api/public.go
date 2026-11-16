@@ -816,6 +816,13 @@ func (s *Server) handleScanners(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"scanners": scanners})
 }
 
+// handleScanDiagnose explains an empty scanner list instead of only failing.
+func (s *Server) handleScanDiagnose(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.scans.Diagnose(ctx))
+}
+
 func (s *Server) handleScan(w http.ResponseWriter, r *http.Request) {
 	var params scan.Params
 	if err := decodeJSON(r, &params); err != nil {
