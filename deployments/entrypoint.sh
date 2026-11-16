@@ -81,17 +81,11 @@ else
       for f in /var/spool/cups/d*; do
         [ -f "$f" ] && chmod 0644 "$f" 2>/dev/null || true
       done
-      sleep 0.005
+      sleep 0.5
     done
   ) &
 fi
 SPOOL_PERM_PID=$!
-
-cleanup() {
-  kill "$CUPS_PID" "$SPOOL_PERM_PID" 2>/dev/null || true
-  exit 0
-}
-trap cleanup TERM INT
 
 # Wait for the scheduler before starting the web service.
 i=0
@@ -103,4 +97,21 @@ while [ "$i" -lt 60 ]; do
   sleep 0.5
 done
 
-exec /usr/local/bin/printd
+/usr/local/bin/printd &
+PRINTD_PID=$!
+
+cleanup() {
+  status=${1:-0}
+  kill -TERM "$PRINTD_PID" 2>/dev/null || true
+  kill -TERM "$CUPS_PID" 2>/dev/null || true
+  kill "$SPOOL_PERM_PID" 2>/dev/null || true
+  wait "$PRINTD_PID" 2>/dev/null || true
+  wait "$CUPS_PID" 2>/dev/null || true
+  exit "$status"
+}
+trap 'cleanup 0' TERM INT QUIT
+
+# Keep the real exit status so a crashed web service is visible to Docker.
+status=0
+wait "$PRINTD_PID" || status=$?
+cleanup "$status"

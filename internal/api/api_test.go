@@ -63,7 +63,30 @@ func (testConverter) Thumbnail(_ context.Context, _, dst string) error {
 }
 func (testConverter) ThumbnailImage(_ context.Context, _, _ string) error { return nil }
 
-func newTestServer(t *testing.T) (*httptest.Server, *storage.Store) {
+type testClient struct {
+	client *http.Client
+	URL    string
+}
+
+func (c *testClient) Close() error {
+	return nil
+}
+
+func (c *testClient) Get(url string) (*http.Response, error) {
+	return c.client.Get(url)
+}
+
+func (c *testClient) Do(req *http.Request) (*http.Response, error) {
+	return c.client.Do(req)
+}
+
+type roundTripFunc func(req *http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func newTestServer(t *testing.T) (*testClient, *storage.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "test.db"))
@@ -85,14 +108,21 @@ func newTestServer(t *testing.T) (*httptest.Server, *storage.Store) {
 		discovery.NewService(store, cupsClient),
 		scan.NewService(store, dir, testRunner{}),
 		log.New(io.Discard, "", 0))
-	ts := httptest.NewServer(server.Handler())
-	t.Cleanup(func() { ts.Close(); store.Close() })
-	return ts, store
+	handler := server.Handler()
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			return rec.Result(), nil
+		}),
+	}
+	t.Cleanup(func() { store.Close() })
+	return &testClient{client: client, URL: "http://test.local"}, store
 }
 
 func TestHealth(t *testing.T) {
 	ts, _ := newTestServer(t)
-	res, err := http.Get(ts.URL + "/healthz")
+	res, err := ts.Get(ts.URL + "/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +139,10 @@ func TestHealth(t *testing.T) {
 
 func TestAdminAuth(t *testing.T) {
 	ts, _ := newTestServer(t)
-	res, _ := http.Get(ts.URL + "/api/admin/overview")
+	res, err := ts.Get(ts.URL + "/api/admin/overview")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if res.StatusCode != http.StatusUnauthorized {
 		t.Errorf("without token status = %d, want 401", res.StatusCode)
 	}
@@ -117,7 +150,7 @@ func TestAdminAuth(t *testing.T) {
 
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/admin/overview", nil)
 	req.Header.Set("X-Admin-Token", "secret")
-	res, err := http.DefaultClient.Do(req)
+	res, err = ts.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +178,7 @@ func TestPrintEndpoint(t *testing.T) {
 
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/print", &buf)
 	req.Header.Set("Content-Type", w.FormDataContentType())
-	res, err := http.DefaultClient.Do(req)
+	res, err := ts.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +208,7 @@ func TestPrintEndpoint(t *testing.T) {
 	w2.Close()
 	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/print", &buf2)
 	req2.Header.Set("Content-Type", w2.FormDataContentType())
-	res2, err := http.DefaultClient.Do(req2)
+	res2, err := ts.Do(req2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +350,7 @@ func TestPrintModeIDCardAndInvoice(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/printmode/idcard", &body)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req.Header.Set("X-Admin-Token", "secret")
-	res, err := http.DefaultClient.Do(req)
+	res, err := ts.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +365,7 @@ func TestPrintModeIDCardAndInvoice(t *testing.T) {
 	if idcard.PreviewID == "" {
 		t.Fatal("missing idcard preview_id")
 	}
-	preview, err := http.Get(ts.URL + "/api/printmode/preview/" + idcard.PreviewID)
+	preview, err := ts.Get(ts.URL + "/api/printmode/preview/" + idcard.PreviewID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +388,7 @@ func TestPrintModeIDCardAndInvoice(t *testing.T) {
 	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/printmode/invoice", &invoiceBody)
 	req2.Header.Set("Content-Type", iw.FormDataContentType())
 	req2.Header.Set("X-Admin-Token", "secret")
-	res2, err := http.DefaultClient.Do(req2)
+	res2, err := ts.Do(req2)
 	if err != nil {
 		t.Fatal(err)
 	}

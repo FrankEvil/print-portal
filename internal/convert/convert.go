@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Kind is a detected input file type.
@@ -124,7 +125,13 @@ func (c *Converter) officeToPDF(ctx context.Context, src, dst string) error {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return err
 	}
-	if err := run(ctx, bin, "--headless", "--norestore", "--convert-to", "pdf", "--outdir", outDir, src); err != nil {
+	// Use an isolated UserInstallation profile so concurrent LibreOffice
+	// invocations do not collide on the default user profile lock file.
+	profileDir := filepath.Join(os.TempDir(), fmt.Sprintf("libo_%d_%d", os.Getpid(), time.Now().UnixNano()))
+	defer os.RemoveAll(profileDir)
+	envFlag := "-env:UserInstallation=file://" + profileDir
+
+	if err := run(ctx, bin, "--headless", "--norestore", envFlag, "--convert-to", "pdf", "--outdir", outDir, src); err != nil {
 		return err
 	}
 	base := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src)) + ".pdf"

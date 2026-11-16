@@ -404,6 +404,8 @@ func (m *Manager) submitChunks(ctx context.Context, j *storage.Job, printer *sto
 
 func (m *Manager) waitCUPSJob(ctx context.Context, jobID string) error {
 	deadline := time.Now().Add(10 * time.Minute)
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
 	for {
 		if time.Now().After(deadline) {
 			return errors.New("CUPS 分块任务超时，已停止继续打印")
@@ -418,13 +420,25 @@ func (m *Manager) waitCUPSJob(ctx context.Context, jobID string) error {
 				}
 			}
 			if !found {
+				if completed, err := m.cups.ListCompletedJobs(ctx); err == nil {
+					isCompleted := false
+					for _, cj := range completed {
+						if cj.ID == jobID {
+							isCompleted = true
+							break
+						}
+					}
+					if !isCompleted {
+						return fmt.Errorf("CUPS 任务 %s 异常终止（未在已完成列表中），已停止后续分块", jobID)
+					}
+				}
 				return nil
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
+		case <-ticker.C:
 		}
 	}
 }
@@ -442,7 +456,8 @@ func (m *Manager) syncStatuses(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	completed, _ := m.cups.ListAllJobs(ctx)
+	completed, _ := m.cups.ListCompletedJobs(ctx)
+	all, _ := m.cups.ListAllJobs(ctx)
 	activeIDs := map[string]cups.Job{}
 	for _, j := range active {
 		activeIDs[j.ID] = j
@@ -450,6 +465,10 @@ func (m *Manager) syncStatuses(ctx context.Context) {
 	completedIDs := map[string]cups.Job{}
 	for _, j := range completed {
 		completedIDs[j.ID] = j
+	}
+	allIDs := map[string]cups.Job{}
+	for _, j := range all {
+		allIDs[j.ID] = j
 	}
 
 	printing := map[string]string{} // queue -> job id
@@ -485,6 +504,10 @@ func (m *Manager) syncStatuses(ctx context.Context) {
 					_ = m.store.UpdateJobStatusUnlessHeld(j.ID, j.Status, "")
 				} else if _, ok := completedIDs[j.CupsJobID]; ok {
 					_ = m.store.UpdateJobStatus(j.ID, "completed", "")
+				} else if _, ok := allIDs[j.CupsJobID]; ok {
+					_ = m.store.UpdateJobStatus(j.ID, "failed", "任务被 CUPS 或打印机中止/取消")
+				} else {
+					_ = m.store.UpdateJobStatus(j.ID, "failed", "任务已从 CUPS 队列移除且未正常完成")
 				}
 			case "held":
 				// A held job remains held while CUPS still has it in the

@@ -26,11 +26,16 @@ type sharingPrinter struct {
 	WebURL         string `json:"web_url"`
 }
 
-// handleSharing returns LAN connection information for every printer.
-func (s *Server) handleSharing(w http.ResponseWriter, r *http.Request) {
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil || host == "" {
-		host = r.Host
+// resolveLANHost determines the host used for client connection URIs.
+func (s *Server) resolveLANHost(r *http.Request) string {
+	var host string
+	if r != nil {
+		h, _, err := net.SplitHostPort(r.Host)
+		if err == nil && h != "" {
+			host = h
+		} else {
+			host = r.Host
+		}
 	}
 	if configuredHost := strings.TrimSpace(s.cfg.PublicHost); configuredHost != "" {
 		host = configuredHost
@@ -40,13 +45,20 @@ func (s *Server) handleSharing(w http.ResponseWriter, r *http.Request) {
 			host = configured
 		}
 	}
-	// Requests arriving through the fnOS unified gateway use a Unix socket,
-	// so r.Host is often localhost. Show the NAS LAN address instead.
-	if isLoopbackHost(host) {
+	if host == "" || isLoopbackHost(host) {
 		if lan := detectLANIP(); lan != "" {
 			host = lan
 		}
 	}
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return host
+}
+
+// handleSharing returns LAN connection information for every printer.
+func (s *Server) handleSharing(w http.ResponseWriter, r *http.Request) {
+	host := s.resolveLANHost(r)
 	cupsPort := settingOr(s.store, "cups_port", "8631")
 	webPort := settingOr(s.store, "web_port", "8088")
 

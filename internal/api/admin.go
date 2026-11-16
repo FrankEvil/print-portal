@@ -68,7 +68,7 @@ type adminPrinter struct {
 	RAWAddress   string   `json:"raw_address"`
 }
 
-func (s *Server) adminPrinterList(ctx context.Context) ([]adminPrinter, error) {
+func (s *Server) adminPrinterList(ctx context.Context, r *http.Request) ([]adminPrinter, error) {
 	printers, err := s.store.ListPrinters()
 	if err != nil {
 		return nil, err
@@ -83,6 +83,8 @@ func (s *Server) adminPrinterList(ctx context.Context) ([]adminPrinter, error) {
 	for _, cj := range active {
 		queueLen[cj.Queue]++
 	}
+	host := s.resolveLANHost(r)
+	cupsPort := settingOr(s.store, "cups_port", "8631")
 	out := make([]adminPrinter, 0, len(printers))
 	for _, p := range printers {
 		st := byQueue[p.PPDQueue]
@@ -98,8 +100,8 @@ func (s *Server) adminPrinterList(ctx context.Context) ([]adminPrinter, error) {
 		ap := adminPrinter{
 			Printer: p, State: st.State, StateReasons: st.StateReasons, Accepting: st.Accepting,
 			QueueLength: queueLen[p.PPDQueue] + queueLen[p.RAWQueue],
-			PPDAddress:  fmt.Sprintf("ipp://%s/printers/%s", displayServer(s.cfg.CUPSServer), p.PPDQueue),
-			RAWAddress:  fmt.Sprintf("ipp://%s/printers/%s", displayServer(s.cfg.CUPSServer), p.RAWQueue),
+			PPDAddress:  fmt.Sprintf("ipp://%s:%s/printers/%s", host, cupsPort, p.PPDQueue),
+			RAWAddress:  fmt.Sprintf("ipp://%s:%s/printers/%s", host, cupsPort, p.RAWQueue),
 		}
 		if ap.State == "" {
 			ap.State = "unknown"
@@ -109,19 +111,12 @@ func (s *Server) adminPrinterList(ctx context.Context) ([]adminPrinter, error) {
 	return out, nil
 }
 
-func displayServer(s string) string {
-	if strings.HasPrefix(s, "127.0.0.1") || strings.HasPrefix(s, "localhost") {
-		return "192.168.2.30:8631"
-	}
-	return s
-}
-
 func (s *Server) handleAdminPrinters(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		list, err := s.adminPrinterList(ctx)
+		list, err := s.adminPrinterList(ctx, r)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
 			return

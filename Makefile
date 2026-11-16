@@ -1,7 +1,12 @@
+GO ?= $(shell command -v go 2>/dev/null || echo $(CURDIR)/.tools/go/bin/go)
+GOPATH ?= $(CURDIR)/.tools/gopath
+GOCACHE ?= $(CURDIR)/.tools/gocache
+export GOPATH GOCACHE
+
 .PHONY: backend web-install web-dev web-build web-typecheck build tidy test test-integration check
 
 backend:
-	go run ./cmd/printd
+	$(GO) run ./cmd/printd
 
 web-install:
 	cd web && pnpm install
@@ -17,13 +22,13 @@ web-typecheck:
 
 build:
 	cd web && pnpm build
-	go build -o printd ./cmd/printd
+	$(GO) build -o printd ./cmd/printd
 
 tidy:
-	go mod tidy
+	$(GO) mod tidy
 
 test:
-	go test ./...
+	$(GO) test ./...
 
 test-integration:
 	./scripts/integration_test.sh

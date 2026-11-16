@@ -28,12 +28,23 @@ func (g *Gateway) captureJobName(r *http.Request, queue string) *http.Request {
 	if r.Method != http.MethodPost || !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), goipp.ContentType) {
 		return r
 	}
-	body, err := io.ReadAll(r.Body)
+	// If content length is known and exceeds maxCaptureBody, stream directly without buffering in memory.
+	if r.ContentLength > maxCaptureBody {
+		return r
+	}
+	// Use LimitReader to prevent unbounded memory allocation.
+	limitReader := io.LimitReader(r.Body, maxCaptureBody+1)
+	body, err := io.ReadAll(limitReader)
 	if err != nil {
 		return r
 	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	if len(body) == 0 || len(body) > maxCaptureBody {
+	if int64(len(body)) > maxCaptureBody {
+		// Body exceeded limit: stitch it back together and forward as stream without parsing.
+		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+		return r
+	}
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+	if len(body) == 0 {
 		return r
 	}
 	var m goipp.Message

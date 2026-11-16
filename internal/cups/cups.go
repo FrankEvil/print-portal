@@ -21,6 +21,12 @@ type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (stdout, stderr string, err error)
 }
 
+// FileOutputRunner allows command stdout to be written directly to a file,
+// avoiding buffering massive raster streams in Go memory.
+type FileOutputRunner interface {
+	RunToFile(ctx context.Context, dstPath string, name string, args ...string) (stderr string, err error)
+}
+
 // ExecRunner runs real commands.
 type ExecRunner struct{}
 
@@ -34,6 +40,22 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
+}
+
+func (ExecRunner) RunToFile(ctx context.Context, dstPath string, name string, args ...string) (string, error) {
+	out, err := os.Create(dstPath)
+	if err != nil {
+		return "", err
+	}
+	defer out.Close()
+
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
+	cmd.Stdout = out
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	return stderr.String(), err
 }
 
 // Client is a thin wrapper around the CUPS command line tools.
@@ -299,7 +321,24 @@ func (c *Client) ListActiveJobs(ctx context.Context) ([]Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseJobLines(out), nil
+	jobs := parseJobLines(out)
+	for i := range jobs {
+		jobs[i].State = "active"
+	}
+	return jobs, nil
+}
+
+// ListCompletedJobs returns jobs CUPS considers successfully completed.
+func (c *Client) ListCompletedJobs(ctx context.Context) ([]Job, error) {
+	out, _, err := c.command(ctx, "lpstat", "-W", "completed", "-o")
+	if err != nil {
+		return nil, err
+	}
+	jobs := parseJobLines(out)
+	for i := range jobs {
+		jobs[i].State = "completed"
+	}
+	return jobs, nil
 }
 
 // ListAllJobs returns jobs including completed history.
@@ -479,17 +518,28 @@ func (c *Client) RenderToRaw(ctx context.Context, ppdQueue, src, dst string, opt
 		}
 		return append(args, src)
 	}
-	stream, stderr, err := c.runner.Run(ctx, "cupsfilter", buildArgs(true)...)
-	if err != nil {
-		// -d requires a live CUPS queue. Fall back to a local chain for PPDs
-		// whose filter does not need to resolve the queue (e.g. rastertobrlaser).
-		stream, stderr, err = c.runner.Run(ctx, "cupsfilter", buildArgs(false)...)
+	runFilter := func(args []string) error {
+		if forunner, ok := c.runner.(FileOutputRunner); ok {
+			stderr, err := forunner.RunToFile(ctx, dst, "cupsfilter", args...)
+			if err != nil {
+				_ = os.Remove(dst)
+				return fmt.Errorf("cupsfilter: %s: %w", strings.TrimSpace(stderr), err)
+			}
+			return nil
+		}
+		stream, stderr, err := c.runner.Run(ctx, "cupsfilter", args...)
 		if err != nil {
 			return fmt.Errorf("cupsfilter: %s: %w", strings.TrimSpace(stderr), err)
 		}
+		return os.WriteFile(dst, []byte(stream), 0o644)
 	}
-	if err := os.WriteFile(dst, []byte(stream), 0o644); err != nil {
-		return err
+
+	if err := runFilter(buildArgs(true)); err != nil {
+		// -d requires a live CUPS queue. Fall back to a local chain for PPDs
+		// whose filter does not need to resolve the queue (e.g. rastertobrlaser).
+		if errFallback := runFilter(buildArgs(false)); errFallback != nil {
+			return errFallback
+		}
 	}
 	return nil
 }

@@ -242,3 +242,35 @@ func TestSubmitIPPUser(t *testing.T) {
 		}
 	}
 }
+
+func TestListCompletedJobs(t *testing.T) {
+	f := &fakeRunner{stdout: map[string]string{
+		"lpstat": "DCP7060-9 alice 2048 Wed 05 Nov 2026 12:02:00 AM CST",
+	}}
+	c := NewClient(f, "")
+	jobs, err := c.ListCompletedJobs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].ID != "DCP7060-9" || jobs[0].State != "completed" {
+		t.Fatalf("jobs = %+v, want one completed DCP7060-9", jobs)
+	}
+	args := strings.Join(f.calls[0], " ")
+	if !strings.Contains(args, "-W completed") {
+		t.Errorf("lpstat args %q missing %q", args, "-W completed")
+	}
+}
+
+func TestListActiveJobsMarksActive(t *testing.T) {
+	f := &fakeRunner{stdout: map[string]string{
+		"lpstat": "DCP7060-10 bob 512 Wed 05 Nov 2026 12:03:00 AM CST",
+	}}
+	c := NewClient(f, "")
+	jobs, err := c.ListActiveJobs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].State != "active" {
+		t.Fatalf("jobs = %+v, want one active job", jobs)
+	}
+}
