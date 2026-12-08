@@ -42,11 +42,10 @@ fnOS 的 Docker 应用包**不包含应用镜像本身**，只包含 `docker-com
 ghcr.io/frankevil/print-portal:${VERSION}
 ```
 
-默认镜像地址走南京大学镜像源（`ghcr.nju.edu.cn`），因为国内 NAS 主机经常连不上
-`ghcr.io`。如需改回官方源或换成其他仓库，设置 `PRINT_PORTAL_IMAGE`：
+默认镜像地址为阿里云杭州 ACR（`registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:${VERSION}`），国内直连满速；安装前由 `cmd/service-setup` 自动支持多源兜底预拉取（`registry.cn-hangzhou.aliyuncs.com` → `ghcr.nju.edu.cn` → `ghcr.1ms.run` → `ghcr.io`）。如需指定其他仓库，设置 `PRINT_PORTAL_IMAGE`：
 
 ```bash
-PRINT_PORTAL_IMAGE=ghcr.io/frankevil/print-portal:0.6.0
+PRINT_PORTAL_IMAGE=ghcr.io/frankevil/print-portal:0.6.1
 ```
 
 因此上架前必须：
@@ -58,7 +57,7 @@ PRINT_PORTAL_IMAGE=ghcr.io/frankevil/print-portal:0.6.0
 docker buildx build \
   --platform linux/amd64 \
   -f deployments/Dockerfile \
-  -t ghcr.io/<你的 GitHub 用户名>/print-portal:0.6.0 \
+  -t ghcr.io/<你的 GitHub 用户名>/print-portal:0.6.1 \
   --push .
 ```
 
@@ -86,7 +85,7 @@ dist/print-portal_<version>_<platform>.fpk
 指定版本或平台：
 
 ```bash
-VERSION=0.6.0 PLATFORM=x86 bash scripts/build-fpk.sh
+VERSION=0.6.1 PLATFORM=x86 bash scripts/build-fpk.sh
 ```
 
 ## 5. fnOS 应用包注意事项
@@ -101,7 +100,7 @@ VERSION=0.6.0 PLATFORM=x86 bash scripts/build-fpk.sh
 
 ## 6. 当前本地测试包
 
-本仓库 `dist/print-portal_0.6.0_x86.fpk` 是当前测试包，镜像地址为 `ghcr.io/frankevil/print-portal:0.6.0`。
+本仓库 `dist/print-portal_0.6.1_x86.fpk` 是当前测试包，默认镜像地址为 `registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.6.1`。
 
 正式上架前请完成：
 
@@ -120,12 +119,20 @@ VERSION=0.6.0 PLATFORM=x86 bash scripts/build-fpk.sh
 .github/workflows/docker-publish.yml
 ```
 
-推送 `main` 或 tag `v0.6.0` 后，会在 GitHub Actions 中构建并推送：
+推送 `main` 或 tag `v0.6.1` 后，会在 GitHub Actions 中构建并推送：
 
 ```text
 ghcr.io/frankevil/print-portal:latest
-ghcr.io/frankevil/print-portal:0.6.0
+ghcr.io/frankevil/print-portal:0.6.1
 ghcr.io/frankevil/print-portal:sha-<commit>
 ```
 
-首次发布后，需要在 GitHub Packages 页面把该镜像设置为 **Public**，否则 fnOS 应用中心无法匿名拉取。
+若在仓库 Secrets 中配置了阿里云 ACR 凭证（`ACR_USERNAME`、`ACR_PASSWORD`），工作流会在同一次构建中同步推送：
+
+```text
+registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:latest
+registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.6.1
+registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:sha-<commit>
+```
+
+首次发布后，需要在 GitHub Packages 页面及阿里云 ACR 仓库中把镜像设置为 **公开（Public）**，否则 fnOS 应用中心无法匿名拉取。
