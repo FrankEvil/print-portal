@@ -222,6 +222,25 @@
 
 下载/预览打印模式合成的 PDF。
 
+### POST `/api/preview/session-from-nas`
+
+把授权 NAS 目录下的 Office / PDF / 图片 / PostScript 文档转换为 PDF，并注册为预览会话，供普通文档「阅读视图」加载真实页码。原文件不会下载到浏览器。
+
+请求体（JSON）：
+
+```json
+{ "nas_path": "/vol1/文档/合同.docx" }
+```
+
+响应示例：
+
+```json
+{ "preview_id": "1794379663847074000" }
+```
+
+拿到 `preview_id` 后可通过 `GET /api/printmode/preview/{id}` 读取转换后的 PDF。
+
+
 ### POST `/api/preview/geometry`
 
 计算版面几何，返回每张纸上有哪些页、每页在第几行第几列、是否需要旋转。

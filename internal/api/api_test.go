@@ -439,3 +439,93 @@ func TestFnOSStaticIndexUsesPrefixBaseAndAssets(t *testing.T) {
 		t.Errorf("asset status = %d", assetRec.Code)
 	}
 }
+
+func TestPreviewSessionFromNAS(t *testing.T) {
+	dataDir := t.TempDir()
+	nasRoot := t.TempDir()
+	outsideDir := t.TempDir()
+
+	pdfContent := []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
+	allowedPDF := filepath.Join(nasRoot, "doc.pdf")
+	if err := os.WriteFile(allowedPDF, pdfContent, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unsupportedFile := filepath.Join(nasRoot, "app.exe")
+	if err := os.WriteFile(unsupportedFile, []byte("MZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outsidePDF := filepath.Join(outsideDir, "secret.pdf")
+	if err := os.WriteFile(outsidePDF, pdfContent, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := storage.Open(filepath.Join(dataDir, "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{
+		Addr: ":0", DataDir: dataDir, AdminToken: "secret", MaxUploadMB: 10,
+		CUPSServer: "127.0.0.1:631", NASRoots: nasRoot, Version: "test",
+	}
+	cupsClient := cups.NewClient(testRunner{}, "")
+	jobManager := job.New(store, cupsClient, testConverter{}, dataDir, log.New(io.Discard, "", 0))
+	server := New(cfg, store, cupsClient, jobManager,
+		printer.NewService(store, cupsClient),
+		driver.NewService(store, cupsClient, dataDir),
+		discovery.NewService(store, cupsClient),
+		scan.NewService(store, dataDir, testRunner{}),
+		log.New(io.Discard, "", 0))
+	handler := server.Handler()
+
+	post := func(payload string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/preview/session-from-nas", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 空路径返回 400
+	if rec := post(`{"nas_path":"  "}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty nas_path status = %d, want 400", rec.Code)
+	}
+
+	// 越权目录返回 403
+	outPayload, _ := json.Marshal(map[string]string{"nas_path": outsidePDF})
+	if rec := post(string(outPayload)); rec.Code != http.StatusForbidden {
+		t.Fatalf("outside path status = %d, want 403", rec.Code)
+	}
+
+	// 不支持的文件类型返回 422
+	badExtPayload, _ := json.Marshal(map[string]string{"nas_path": unsupportedFile})
+	if rec := post(string(badExtPayload)); rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unsupported ext status = %d, want 422", rec.Code)
+	}
+
+	// 合法 NAS PDF 正常生成预览会话并可读回
+	okPayload, _ := json.Marshal(map[string]string{"nas_path": allowedPDF})
+	rec := post(string(okPayload))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid nas pdf status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		PreviewID string `json:"preview_id"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil || out.PreviewID == "" {
+		t.Fatalf("decode preview_id failed: %v, out = %+v", err, out)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/printmode/preview/"+out.PreviewID, nil)
+	getRec := httptest.NewRecorder()
+	handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("get preview status = %d, want 200", getRec.Code)
+	}
+	if !bytes.Equal(getRec.Body.Bytes(), pdfContent) {
+		t.Errorf("preview content mismatch: got %q", getRec.Body.String())
+	}
+}

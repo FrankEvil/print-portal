@@ -144,6 +144,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/print/nas", s.handlePrintNAS)
 	s.mux.HandleFunc("POST /api/preview", s.handlePreview)
 	s.mux.HandleFunc("POST /api/preview/session", s.handlePreviewSession)
+	s.mux.HandleFunc("POST /api/preview/session-from-nas", s.handlePreviewSessionFromNAS)
 	s.mux.HandleFunc("POST /api/preview/geometry", s.handlePreviewGeometry)
 	s.mux.HandleFunc("POST /api/printmode/idcard", s.handlePrintModeIDCard)
 	s.mux.HandleFunc("POST /api/printmode/invoice", s.handlePrintModeInvoice)

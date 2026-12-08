@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>普通文档阅读视图 - 界面示意</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef2f7;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 36px 24px 64px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+    }
+    .wrap { max-width: 1280px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    .lead { margin: 0 0 28px; color: var(--muted); font-size: 15px; line-height: 1.7; }
+    .note {
+      margin: 0 0 28px;
+      padding: 14px 18px;
+      border: 1px solid #bfdbfe;
+      border-radius: 14px;
+      background: #eff6ff;
+      color: #1d4ed8;
+      font-size: 14px;
+      line-height: 1.7;
+    }
+    .section { margin-top: 34px; }
+    .section h2 { margin: 0 0 12px; font-size: 19px; }
+    .section p { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.7; }
+    .card {
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--card);
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+    }
+    img { display: block; width: 100%; height: auto; border-radius: 12px; }
+    .mobile-wrap { display: flex; justify-content: center; }
+    .mobile-wrap img { max-width: 430px; }
+    .links { margin-top: 30px; }
+    .links a { color: #2563eb; text-decoration: none; margin-right: 18px; font-size: 14px; }
+    .links a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>普通文档打印：阅读视图 / 打印版面</h1>
+    <p class="lead">下面三张是界面方案示意图，不是最终代码截图。重点看信息结构、视图切换、阅读选页，以及和现有打印设置的关系。</p>
+    <div class="note">
+      设计原则：<strong>阅读视图看原文档内容，打印版面看最终纸张效果</strong>。两个视图共用同一份页码选择状态，互不替代。
+    </div>
+
+    <div class="section">
+      <h2>1. 桌面端 · 阅读视图</h2>
+      <p>类似 WPS 的阅读/打印工作区：左侧缩略图，中间连续阅读，右侧保留打印设置。可以在阅读时直接把页面纳入或取消打印。</p>
+      <div class="card">
+        <img src="./reading-view-desktop.svg" alt="桌面端阅读视图示意图" />
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>2. 桌面端 · 打印版面</h2>
+      <p>保留当前 N-up 纸张预览，但明确告诉用户这是“最终纸张”，不是原文页码。切换阅读视图后仍是原始文档。</p>
+      <div class="card">
+        <img src="./print-layout-desktop.svg" alt="桌面端打印版面示意图" />
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>3. 移动端 · 阅读视图</h2>
+      <p>手机上以阅读为主：顶部页码/缩放/选页，底部固定打印摘要和确认按钮，避免在小屏上同时塞满所有参数。</p>
+      <div class="card mobile-wrap">
+        <img src="./reading-view-mobile.svg" alt="移动端阅读视图示意图" />
+      </div>
+    </div>
+
+    <div class="links">
+      <a href="./reading-view-desktop.svg">打开桌面阅读视图 SVG</a>
+      <a href="./print-layout-desktop.svg">打开打印版面 SVG</a>
+      <a href="./reading-view-mobile.svg">打开移动端 SVG</a>
+    </div>
+  </div>
+</body>
+</html>

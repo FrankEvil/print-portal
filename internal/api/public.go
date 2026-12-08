@@ -340,6 +340,59 @@ func (s *Server) handlePreviewSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"preview_id": id})
 }
 
+// handlePreviewSessionFromNAS converts an authorized NAS document to PDF and
+// registers it as a preview session so the reader view can load real pages
+// without downloading the original Office/PostScript file to the browser.
+func (s *Server) handlePreviewSessionFromNAS(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		NASPath string `json:"nas_path"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	raw := strings.TrimSpace(body.NASPath)
+	if raw == "" {
+		writeError(w, http.StatusBadRequest, "invalid_path", "nas_path is required")
+		return
+	}
+	abs, err := filepath.Abs(filepath.Clean(raw))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_path", "invalid path")
+		return
+	}
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil || !s.allowedNASPath(real) {
+		writeError(w, http.StatusForbidden, "path_forbidden", "path is outside the configured NAS roots")
+		return
+	}
+	info, err := os.Stat(real)
+	if err != nil || !info.Mode().IsRegular() {
+		writeError(w, http.StatusNotFound, "not_found", "file not found")
+		return
+	}
+	if !allowedExt[strings.ToLower(filepath.Ext(real))] {
+		writeError(w, http.StatusUnprocessableEntity, "invalid_file_type", "unsupported file type")
+		return
+	}
+	outDir := filepath.Join(s.cfg.DataDir, "previews")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	out := filepath.Join(outDir, fmt.Sprintf("reader-%d.pdf", time.Now().UnixNano()))
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	conv := convert.New(outDir)
+	if err := conv.ToPDF(ctx, real, out); err != nil {
+		_ = os.Remove(out)
+		writeError(w, http.StatusUnprocessableEntity, "preview_failed", err.Error())
+		return
+	}
+	id := s.registerPreviewFile(out, filepath.Base(real))
+	writeJSON(w, http.StatusOK, map[string]string{"preview_id": id})
+}
+
 // handlePreview renders a single-page print-layout preview. It accepts a
 // preview session id, an uploaded file (multipart "file") or an authorized NAS
 // path ("nas_path"), then applies paper size, orientation and color mode.
@@ -663,6 +716,9 @@ func (s *Server) allowedNASPath(path string) bool {
 		absRoot, err := filepath.Abs(filepath.Clean(root))
 		if err != nil {
 			continue
+		}
+		if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
+			absRoot = realRoot
 		}
 		rel, err := filepath.Rel(absRoot, path)
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

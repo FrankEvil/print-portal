@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" width="1440" height="900">
+  <defs>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+    <style>
+      .bg{fill:#f4f6fb}.white{fill:#fff}.line{stroke:#e5e7eb;stroke-width:1}.soft{fill:#f8fafc}.text{fill:#0f172a;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.muted{fill:#64748b;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",Arial,sans-serif}.small{font-size:13px}.desc{font-size:14px}.title{font-size:20px;font-weight:700}.pill{font-size:14px}.btn{font-size:13px;font-weight:600}.pageLine{fill:#cbd5e1}.active{fill:#eff6ff;stroke:#2563eb;stroke-width:1.5}.green{fill:#dcfce7}.greenText{fill:#15803d;font-size:12px;font-weight:600}.blue{fill:#2563eb}
+    </style>
+  </defs>
+
+  <rect class="bg" width="1440" height="900"/>
+  <rect class="white" y="0" width="1440" height="64" filter="url(#shadow)"/>
+  <circle cx="44" cy="32" r="18" fill="#2563eb"/>
+  <text x="44" y="38" text-anchor="middle" fill="#fff" font-size="18" font-weight="700">P</text>
+  <text class="text" x="74" y="29" font-size="16" font-weight="700">Print Portal</text>
+  <text class="muted" x="74" y="47" font-size="12">局域网打印门户</text>
+  <text class="text" x="660" y="39" font-size="15" font-weight="700">打印</text>
+  <text class="muted" x="730" y="39" font-size="15">扫描</text>
+  <text class="muted" x="800" y="39" font-size="15">管理</text>
+  <rect x="1300" y="17" width="96" height="30" rx="15" class="soft line"/>
+  <text class="muted btn" x="1348" y="36" text-anchor="middle">新窗口</text>
+
+  <rect x="48" y="86" width="1344" height="48" rx="14" class="white line"/>
+  <rect x="62" y="98" width="104" height="24" rx="12" fill="#2563eb"/>
+  <text x="114" y="114" text-anchor="middle" fill="#fff" class="pill">普通文档</text>
+  <text class="muted pill" x="198" y="115">身份证</text>
+  <text class="muted pill" x="278" y="115">发票</text>
+  <text class="muted pill" x="350" y="115">图片打印</text>
+  <text class="muted pill" x="442" y="115">书籍打印</text>
+
+  <rect x="48" y="150" width="980" height="690" rx="16" class="white" filter="url(#shadow)"/>
+  <rect x="1046" y="150" width="346" height="690" rx="16" class="white" filter="url(#shadow)"/>
+
+  <text class="text title" x="76" y="188">合同.pdf</text>
+  <text class="muted desc" x="76" y="214">2.4 MB · 原文档 18 页 · 已选 12 页</text>
+
+  <rect x="738" y="168" width="108" height="34" rx="17" fill="#2563eb"/>
+  <text x="792" y="189" text-anchor="middle" fill="#fff" class="btn">阅读视图</text>
+  <rect x="852" y="168" width="108" height="34" rx="17" class="soft line"/>
+  <text class="muted btn" x="906" y="189" text-anchor="middle">打印版面</text>
+  <g transform="translate(972,175)">
+    <rect width="30" height="20" rx="10" class="soft line"/>
+    <circle cx="15" cy="10" r="7" fill="#fff" class="line"/>
+    <circle cx="15" cy="10" r="3" fill="#94a3b8"/>
+  </g>
+
+  <rect x="76" y="236" width="924" height="48" rx="12" class="soft line"/>
+  <text class="muted small" x="96" y="265">页码</text>
+  <rect x="132" y="248" width="102" height="24" rx="6" class="white line"/>
+  <text class="text small" x="183" y="264" text-anchor="middle">4 / 18</text>
+  <text class="muted small" x="256" y="265">缩放</text>
+  <rect x="296" y="248" width="28" height="24" rx="6" class="white line"/>
+  <text class="text" x="310" y="264" text-anchor="middle">−</text>
+  <rect x="330" y="248" width="56" height="24" rx="6" class="white line"/>
+  <text class="text small" x="358" y="264" text-anchor="middle">85%</text>
+  <rect x="392" y="248" width="28" height="24" rx="6" class="white line"/>
+  <text class="text" x="406" y="264" text-anchor="middle">＋</text>
+  <rect x="438" y="248" width="90" height="24" rx="6" class="white line"/>
+  <text class="muted small" x="483" y="264" text-anchor="middle">适应宽度</text>
+  <rect x="540" y="248" width="90" height="24" rx="6" class="white line"/>
+  <text class="muted small" x="585" y="264" text-anchor="middle">缩略图</text>
+  <rect x="642" y="248" width="94" height="24" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text fill="#2563eb" x="689" y="264" text-anchor="middle" class="small">只看已选</text>
+  <rect x="840" y="248" width="140" height="24" rx="6" class="white line"/>
+  <text class="muted small" x="910" y="264" text-anchor="middle">第 4 页 · 纳入打印</text>
+
+  <rect x="76" y="300" width="140" height="470" rx="12" class="soft line"/>
+  <text class="muted small" x="146" y="324" text-anchor="middle">页面</text>
+  <g>
+    <rect class="active" x="101" y="338" width="90" height="82" rx="5"/>
+    <text x="146" y="428" text-anchor="middle" class="small">1</text>
+    <rect class="active" x="101" y="440" width="90" height="82" rx="5"/>
+    <text x="146" y="530" text-anchor="middle" class="small">2</text>
+    <rect class="active" x="101" y="542" width="90" height="82" rx="5" fill="#eff6ff"/>
+    <circle cx="181" cy="554" r="9" fill="#2563eb"/>
+    <path d="M177 554 l3 3 l5 -6" stroke="#fff" stroke-width="2" fill="none"/>
+    <text x="146" y="632" text-anchor="middle" class="small">3</text>
+    <rect x="101" y="644" width="90" height="82" rx="5" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="146" y="734" text-anchor="middle" class="muted small">4 不打印</text>
+  </g>
+
+  <rect x="232" y="300" width="768" height="470" rx="12" fill="#e9eef6" class="line"/>
+  <rect x="410" y="314" width="340" height="440" rx="3" fill="#fff" stroke="#d1d5db"/>
+  <rect x="424" y="330" width="160" height="10" rx="3" class="pageLine"/>
+  <rect x="424" y="354" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="368" width="296" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="382" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="396" width="270" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="424" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="438" width="288" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="452" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="466" width="250" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="500" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="514" width="298" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="528" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="542" width="224" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="578" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="592" width="280" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="606" width="312" height="7" rx="3" class="pageLine"/>
+  <rect x="424" y="620" width="200" height="7" rx="3" class="pageLine"/>
+  <rect x="738" y="330" width="34" height="22" rx="11" class="green"/>
+  <text class="greenText" x="755" y="345" text-anchor="middle">已选</text>
+
+  <text class="muted small" x="76" y="800">阅读原文，不影响最终纸张布局</text>
+  <rect x="790" y="783" width="190" height="34" rx="8" class="soft line"/>
+  <text class="muted small" x="885" y="804" text-anchor="middle">已选 12 页 · 预计 12 张纸</text>
+
+  <text class="text" x="1070" y="190" font-size="18" font-weight="700">打印设置</text>
+  <text class="muted desc" x="1070" y="214">参数按所选打印机生效</text>
+
+  <text class="muted small" x="1070" y="252">打印机</text>
+  <rect x="1070" y="262" width="298" height="36" rx="9" class="soft line"/>
+  <text class="text small" x="1086" y="285">DCP7060D-PPD</text>
+
+  <text class="muted small" x="1070" y="326">纸张 / 方向</text>
+  <rect x="1070" y="336" width="142" height="36" rx="9" class="soft line"/>
+  <text class="text small" x="1141" y="359" text-anchor="middle">A4</text>
+  <rect x="1226" y="336" width="142" height="36" rx="9" class="soft line"/>
+  <text class="text small" x="1297" y="359" text-anchor="middle">纵向</text>
+
+  <text class="muted small" x="1070" y="400">颜色 / 双面</text>
+  <rect x="1070" y="410" width="142" height="36" rx="9" class="soft line"/>
+  <text class="text small" x="1141" y="433" text-anchor="middle">黑白</text>
+  <rect x="1226" y="410" width="142" height="36" rx="9" class="soft line"/>
+  <text class="text small" x="1297" y="433" text-anchor="middle">双面</text>
+
+  <text class="muted small" x="1070" y="474">页码范围</text>
+  <rect x="1070" y="484" width="298" height="36" rx="9" class="white line"/>
+  <text class="text small" x="1086" y="507">1-5,8,12-18</text>
+  <text class="muted small" x="1070" y="540">也可在阅读视图里点页面纳入/取消</text>
+
+  <text class="muted small" x="1070" y="580">每张页数</text>
+  <rect x="1070" y="590" width="298" height="36" rx="9" class="soft line"/>
+  <text class="text small" x="1086" y="613">1 页 / 张</text>
+
+  <rect x="1070" y="680" width="298" height="92" rx="12" fill="#f8fafc" class="line"/>
+  <text class="muted small" x="1088" y="707">打印摘要</text>
+  <text class="text small" x="1088" y="733">12 页 · A4 · 双面 · 预计 6 张纸</text>
+  <rect x="1070" y="786" width="298" height="42" rx="10" class="blue"/>
+  <text x="1219" y="812" text-anchor="middle" fill="#fff" font-size="15" font-weight="700">确认打印</text>
+</svg>

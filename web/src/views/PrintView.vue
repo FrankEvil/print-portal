@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import * as pdfjsLib from 'pdfjs-dist'
-import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { TrimApp } from '@trimjs/web-app'
 import { adminToken, api, apiUrl, ApiRequestError } from '../api'
 import { toast } from '../toast'
@@ -9,12 +8,21 @@ import type { Job, LayoutGeometry, PaperArea, PPDOption, Printer } from '../type
 import { formatJobParams } from '../jobDisplay'
 import { mergeById, createPoller, type TaskOptions } from '../utils/refresh'
 import StatusBadge from '../components/StatusBadge.vue'
+import DocumentReader from '../components/DocumentReader.vue'
 import IdCardPrintPanel from '../components/IdCardPrintPanel.vue'
 import InvoicePrintPanel from '../components/InvoicePrintPanel.vue'
 import ImagePrintPanel from '../components/ImagePrintPanel.vue'
 import BookletPrintPanel from '../components/BookletPrintPanel.vue'
+import { usePdfPreview } from '../composables/usePdfPreview'
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(pdfjsWorker, document.baseURI).href
+type PreviewView = 'reading' | 'sheet'
+type ParamIntent = 'source-pages' | 'sheet-layout' | 'appearance' | 'meta'
+
+const previewView = ref<PreviewView>('reading')
+const manualViewUntil = ref(0)
+const readerState = ref({ page: 1, scrollTop: 0 })
+const duplexSide = ref<'all' | 'front' | 'back'>('all')
+const pdfPreview = usePdfPreview()
 
 const printMode = ref<'document' | 'idcard' | 'invoice' | 'photos' | 'booklet'>('document')
 const printers = ref<Printer[]>([])
@@ -31,6 +39,8 @@ const submitting = ref(false)
 const jobs = ref<Job[]>([])
 const pageCount = ref<number | null>(null)
 const previewUrl = ref('')
+const readerDoc = shallowRef<PDFDocumentProxy | null>(null)
+const readerUrl = ref('')
 const previewLoading = ref(false)
 const previewError = ref('')
 const previewProgress = ref({ done: 0, total: 0, stage: '' })
@@ -38,8 +48,13 @@ const uploadProgress = ref(0)
 const previewGeometry = ref<LayoutGeometry | null>(null)
 const previewSheetUrls = ref<Record<number, string>>({})
 let previewBuildToken = 0
+let readerLoadToken = 0
+let selectionExplicitEmpty = false
+let syncingPageRange = false
 const selectedPages = ref<number[]>([])
 const extraPPDOptions = ref<Record<string, string>>({})
+let nasReaderSessionId = ''
+let nasReaderSessionPromise: Promise<string> | null = null
 let previewSessionId = ''
 let previewSessionPromise: Promise<string> | null = null
 
@@ -67,7 +82,7 @@ const nasName = computed(() => nasPath.value.split(/[\\/]/).pop() || '')
 const nasPreviewUrl = computed(() => nasPath.value ? apiUrl(`/api/nas/preview?path=${encodeURIComponent(nasPath.value)}`) : '')
 const isNasPdf = computed(() => nasPath.value.toLowerCase().endsWith('.pdf'))
 const isNasImage = computed(() => ['.jpg', '.jpeg', '.png', '.webp'].some((ext) => nasPath.value.toLowerCase().endsWith(ext)))
-const isPdf = computed(() => file.value?.name.toLowerCase().endsWith('.pdf'))
+const isPdf = computed(() => !!(file.value && file.value.name.toLowerCase().endsWith('.pdf')))
 const showPageRange = computed(() => !isImage.value && !isNasImage.value)
 const isImage = computed(() => {
   const n = file.value?.name.toLowerCase() || ''
@@ -155,9 +170,61 @@ const previewPage = computed(() => {
 })
 
 const previewSheets = computed(() => previewGeometry.value?.sheets || [])
+const visiblePreviewSheets = computed(() => {
+  const sheets = previewSheets.value
+  if (form.value.duplex === 'one-sided' || duplexSide.value === 'all') return sheets
+  return sheets.filter((sheet) => (duplexSide.value === 'front' ? sheet.index % 2 === 0 : sheet.index % 2 === 1))
+})
+
+function formatSheetLabel(sheetIndex: number): string {
+  if (form.value.duplex !== 'one-sided') {
+    const physicalSheet = Math.floor(sheetIndex / 2) + 1
+    const side = sheetIndex % 2 === 0 ? '正面' : '背面'
+    return `第 ${physicalSheet} 张 · ${side}`
+  }
+  return `第 ${sheetIndex + 1} 张（共 ${previewSheets.value.length} 张）`
+}
+
+function formatSinglePageLabel(sheetIndex: number, page: number): string {
+  if (form.value.duplex !== 'one-sided') {
+    const physicalSheet = Math.floor(sheetIndex / 2) + 1
+    const side = sheetIndex % 2 === 0 ? '正面' : '背面'
+    return `第 ${page} 页（第 ${physicalSheet} 张${side}）`
+  }
+  return `第 ${page} 页`
+}
+
+function switchView(view: PreviewView, source: 'manual' | 'auto') {
+  if (previewView.value !== view) previewView.value = view
+  if (source === 'manual') manualViewUntil.value = Date.now() + 8000
+}
+
+function maybeSwitchView(intent: ParamIntent) {
+  if (Date.now() < manualViewUntil.value) return
+  if (intent === 'source-pages') switchView('reading', 'auto')
+  if (intent === 'sheet-layout') switchView('sheet', 'auto')
+}
+
+let pageRangeTimer: number | undefined
+
+function onParamChange(intent: ParamIntent) {
+  if (intent === 'source-pages') {
+    if (pageRangeTimer) window.clearTimeout(pageRangeTimer)
+    pageRangeTimer = window.setTimeout(() => {
+      pageRangeTimer = undefined
+      refreshPreview()
+      maybeSwitchView(intent)
+    }, 300)
+    return
+  }
+  refreshPreview()
+  maybeSwitchView(intent)
+}
+
+const canSelectPages = computed(() => !isImage.value && !isNasImage.value && (pageCount.value || 0) > 0)
 
 const hasSelectedPages = computed(() => {
-  if (!isPdf.value && !isNasPdf.value) return true
+  if (!canSelectPages.value) return true
   return selectedPages.value.length > 0
 })
 
@@ -178,9 +245,12 @@ function clearSheets() {
 
 // clearPdfPages drops the document too. Only a file change needs this.
 function clearPdfPages() {
+  readerLoadToken++
   void closePreviewDoc()
+  readerDoc.value = null
   clearSheets()
   selectedPages.value = []
+  selectionExplicitEmpty = false
 }
 
 function compactPages(pages: number[]): string {
@@ -205,14 +275,20 @@ function compactPages(pages: number[]): string {
 
 function syncPageRangeFromSelection() {
   const total = pageCount.value || 0
-  // A manual checkbox selection is an explicit page list; clear the
-  // odd/even filter so it cannot be applied twice.
-  form.value.page_parity = 'all'
-  if (!selectedPages.value.length) {
-    form.value.page_range = ''
-    return
+  syncingPageRange = true
+  try {
+    // 勾选页码属于显式页码列表，清空奇偶筛选以免二次叠加
+    form.value.page_parity = 'all'
+    if (!selectedPages.value.length) {
+      selectionExplicitEmpty = true
+      form.value.page_range = ''
+      return
+    }
+    selectionExplicitEmpty = false
+    form.value.page_range = selectedPages.value.length >= total ? '' : compactPages(selectedPages.value)
+  } finally {
+    syncingPageRange = false
   }
-  form.value.page_range = selectedPages.value.length >= total ? '' : compactPages(selectedPages.value)
 }
 
 function isPageSelected(page: number): boolean {
@@ -225,6 +301,7 @@ function togglePage(page: number) {
   else next.add(page)
   selectedPages.value = Array.from(next).sort((a, b) => a - b)
   syncPageRangeFromSelection()
+  onParamChange('source-pages')
 }
 
 function parsePageSelection(value: string, total: number, parity = form.value.page_parity): number[] | null {
@@ -248,14 +325,19 @@ function parsePageSelection(value: string, total: number, parity = form.value.pa
 }
 
 function applyPageSelection() {
-  if (!isPdf.value && !isNasPdf.value) return
+  if (isImage.value || isNasImage.value) return
   const total = pageCount.value || 0
   if (!total) return
+  if (selectionExplicitEmpty && !form.value.page_range.trim() && form.value.page_parity === 'all') {
+    selectedPages.value = []
+    return
+  }
   const parsed = parsePageSelection(form.value.page_range, total)
   if (parsed) selectedPages.value = parsed
 }
 
 function onPageRangeInput() {
+  selectionExplicitEmpty = false
   applyPageSelection()
 }
 
@@ -397,63 +479,35 @@ let previewTimer: number | undefined
 function clearPreview() {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
+  readerUrl.value = ''
   clearPdfPages()
   previewError.value = ''
   previewProgress.value = { done: 0, total: 0, stage: '' }
 }
 
-// Holds the document the browser renders from. It is keyed by the file, not by
-// the print parameters: switching printer, paper or layout must reuse it so a
-// NAS file is never fetched a second time.
-let previewDoc: pdfjsLib.PDFDocumentProxy | null = null
-let previewDocKey = ''
-
-function currentDocKey(): string {
-  if (file.value && isPdf.value) {
-    return `file:${file.value.name}:${file.value.size}:${file.value.lastModified}`
+function previewSource() {
+  return {
+    file: file.value,
+    nasPath: nasPath.value,
+    isPdf: isPdf.value,
+    isNasPdf: isNasPdf.value,
+    nasPreviewUrl: (path: string) => apiUrl(`/api/nas/preview?path=${encodeURIComponent(path)}`),
+    pdfUrl: readerUrl.value || undefined,
   }
-  if (nasPath.value && isNasPdf.value) return `nas:${nasPath.value}`
-  return ''
 }
 
 async function closePreviewDoc() {
-  const doc = previewDoc
-  previewDoc = null
-  previewDocKey = ''
-  if (doc) await doc.destroy()
+  await pdfPreview.closeDocument()
 }
 
-// loadPreviewDocument gives the renderer something to draw. A picked file never
-// leaves the browser; a NAS file is opened by URL so PDF.js can stream it and
-// render pages as their bytes arrive.
-async function loadPreviewDocument(): Promise<pdfjsLib.PDFDocumentProxy | null> {
-  const key = currentDocKey()
-  if (previewDoc && previewDocKey === key) return previewDoc
-  await closePreviewDoc()
-  if (!key) return null
-  if (file.value && isPdf.value) {
-    const data = await file.value.arrayBuffer()
-    previewDoc = await pdfjsLib.getDocument({ data }).promise
-  } else {
-    previewDoc = await pdfjsLib.getDocument({
-      url: apiUrl(`/api/nas/preview?path=${encodeURIComponent(nasPath.value)}`),
-    }).promise
-  }
-  previewDocKey = key
-  return previewDoc
+async function loadPreviewDocument(): Promise<PDFDocumentProxy | null> {
+  return pdfPreview.loadDocument(previewSource())
 }
 
-// measurePreviewDocument reports the page count and the average page aspect,
-// which the server needs to pick a grid that wastes the least paper.
-async function measurePreviewDocument(doc: pdfjsLib.PDFDocumentProxy): Promise<{ count: number; aspect: number }> {
-  let total = 0
-  for (let index = 0; index < doc.numPages; index++) {
-    const page = await doc.getPage(index + 1)
-    const viewport = page.getViewport({ scale: 1 })
-    if (viewport.height > 0) total += viewport.width / viewport.height
-  }
-  return { count: doc.numPages, aspect: total > 0 ? total / doc.numPages : 0.7071 }
+async function measurePreviewDocument(doc: PDFDocumentProxy): Promise<{ count: number; aspect: number }> {
+  return pdfPreview.measureDocument(doc)
 }
+
 
 // fetchGeometry asks the server how the pages land on each sheet. The response
 // is a few kilobytes, so this costs one round trip instead of a file transfer.
@@ -489,7 +543,7 @@ async function fetchGeometry(count: number, aspect: number): Promise<LayoutGeome
 
 // drawSheet paints one physical sheet: white paper, then every page placed at
 // the cell and rotation the server specified.
-async function drawSheet(doc: pdfjsLib.PDFDocumentProxy, geometry: LayoutGeometry, sheetIndex: number): Promise<Blob | null> {
+async function drawSheet(doc: PDFDocumentProxy, geometry: LayoutGeometry, sheetIndex: number): Promise<Blob | null> {
   const sheet = geometry.sheets[sheetIndex]
   if (!sheet) return null
   const scale = 2.4 // device pixels per point, enough for a crisp thumbnail
@@ -521,7 +575,7 @@ async function drawSheet(doc: pdfjsLib.PDFDocumentProxy, geometry: LayoutGeometr
     if (geometry.flip_horizontal) context.scale(-1, 1)
     if (geometry.reverse) context.rotate(Math.PI)
     context.drawImage(
-      await renderPageToCanvas(page, viewport),
+      await pdfPreview.renderPageToCanvas(page, viewport),
       -viewport.width / 2,
       -viewport.height / 2,
     )
@@ -535,15 +589,6 @@ async function drawSheet(doc: pdfjsLib.PDFDocumentProxy, geometry: LayoutGeometr
   return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85))
 }
 
-async function renderPageToCanvas(page: pdfjsLib.PDFPageProxy, viewport: pdfjsLib.PageViewport): Promise<HTMLCanvasElement> {
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.max(1, Math.floor(viewport.width))
-  canvas.height = Math.max(1, Math.floor(viewport.height))
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('浏览器不支持 Canvas')
-  await page.render({ canvasContext: context, viewport }).promise
-  return canvas
-}
 
 // buildPreview is the whole pipeline: render locally, ask for the geometry,
 // then draw each sheet. Nothing is uploaded, so a 35 MB file previews as fast as
@@ -558,14 +603,24 @@ async function buildPreview(): Promise<void> {
     // loadPreviewDocument reuses the open document when the file is unchanged,
     // so changing printer or paper never downloads the file again.
     const doc = await loadPreviewDocument()
+    readerDoc.value = doc
     if (token !== previewBuildToken) return
     if (!doc) return
     const { count, aspect } = await measurePreviewDocument(doc)
     if (token !== previewBuildToken) return
     pageCount.value = count
+    if (selectionExplicitEmpty && !form.value.page_range.trim() && form.value.page_parity === 'all') {
+      selectedPages.value = []
+      clearSheets()
+      return
+    }
     applyPageSelection()
-    if (!selectedPages.value.length) {
+    if (!selectedPages.value.length && !form.value.page_range.trim() && form.value.page_parity === 'all') {
       selectedPages.value = Array.from({ length: count }, (_, index) => index + 1)
+    }
+    if (!selectedPages.value.length) {
+      clearSheets()
+      return
     }
     previewProgress.value = { done: 0, total: 0, stage: '正在计算版面' }
     const geometry = await fetchGeometry(count, aspect)
@@ -626,6 +681,43 @@ async function ensurePreviewSession(): Promise<string> {
   return previewSessionPromise
 }
 
+async function ensureNasReaderSession(): Promise<string> {
+  if (nasReaderSessionId) return nasReaderSessionId
+  if (!nasReaderSessionPromise) {
+    nasReaderSessionPromise = api.post<{ preview_id: string }>('/api/preview/session-from-nas', { nas_path: nasPath.value })
+      .then((res) => {
+        nasReaderSessionId = res.preview_id
+        return res.preview_id
+      })
+      .finally(() => { nasReaderSessionPromise = null })
+  }
+  return nasReaderSessionPromise
+}
+
+async function loadReaderDocument(url: string): Promise<void> {
+  if (!url) return
+  if (readerUrl.value === url && readerDoc.value) return
+  const token = ++readerLoadToken
+  readerUrl.value = url
+  try {
+    const doc = await loadPreviewDocument()
+    if (token !== readerLoadToken) return
+    readerDoc.value = doc
+    if (doc) {
+      pageCount.value = doc.numPages
+      applyPageSelection()
+      if (!selectedPages.value.length && !selectionExplicitEmpty && !form.value.page_range.trim() && form.value.page_parity === 'all') {
+        selectedPages.value = Array.from({ length: doc.numPages }, (_, index) => index + 1)
+      }
+    }
+  } catch (e) {
+    if (token !== readerLoadToken) return
+    readerDoc.value = null
+    console.warn('[PrintPortal] 加载阅读视图 PDF 失败', e)
+  }
+}
+
+
 async function refreshPreviewNow() {
   previewAbort?.abort()
   previewAbort = null
@@ -638,6 +730,7 @@ async function refreshPreviewNow() {
   if (isImage.value || isNasImage.value) {
     previewLoading.value = false
     clearPreview()
+    switchView('sheet', 'auto')
     return
   }
   if (isPdf.value || isNasPdf.value) {
@@ -650,12 +743,19 @@ async function refreshPreviewNow() {
   previewError.value = ''
   try {
     const fd = new FormData()
+    let usedSessionKind: 'upload' | 'nas'
     if (file.value) {
+      usedSessionKind = 'upload'
       const sessionId = await ensurePreviewSession()
       if (previewAbort !== controller) return
       fd.append('preview_id', sessionId)
+      void loadReaderDocument(apiUrl(`/api/printmode/preview/${sessionId}`))
     } else {
-      fd.append('nas_path', nasPath.value)
+      usedSessionKind = 'nas'
+      const readerSessionId = await ensureNasReaderSession()
+      if (previewAbort !== controller) return
+      fd.append('preview_id', readerSessionId)
+      void loadReaderDocument(apiUrl(`/api/printmode/preview/${readerSessionId}`))
     }
     fd.append('paper_size', form.value.paper_size)
     fd.append('orientation', form.value.orientation)
@@ -667,11 +767,18 @@ async function refreshPreviewNow() {
     const res = await fetch(apiUrl('/api/preview'), { method: 'POST', body: fd, signal: controller.signal, headers })
     if (!res.ok) {
       let message = '预览生成失败'
+      let code = ''
       try {
         const body = await res.json()
         message = body?.error?.message || message
+        code = body?.error?.code || ''
       } catch {
         /* ignore */
+      }
+      if (code === 'preview_not_found') {
+        if (usedSessionKind === 'upload') previewSessionId = ''
+        else nasReaderSessionId = ''
+        readerUrl.value = ''
       }
       throw new Error(message)
     }
@@ -692,26 +799,47 @@ function refreshPreview() {
   previewTimer = window.setTimeout(() => { void refreshPreviewNow() }, 200)
 }
 
-watch([file, nasPath, selectedPrinter], () => refreshPreview())
-watch(() => form.value.page_parity, () => applyPageSelection())
+watch([file, nasPath], () => {
+  manualViewUntil.value = 0
+  readerState.value = { page: 1, scrollTop: 0 }
+  duplexSide.value = 'all'
+  nasReaderSessionId = ''
+  nasReaderSessionPromise = null
+  readerUrl.value = ''
+  readerLoadToken++
+  selectionExplicitEmpty = false
+  clearPdfPages()
+  switchView('reading', 'auto')
+  refreshPreview()
+})
 
-// Layout, paper and page selection all change the laid-out PDF, so the server
-// has to rebuild it. Colour and scaling are pure presentation and only affect
-// the CSS filter, which keeps those switches instant.
+watch(selectedPrinter, () => {
+  void loadPPDOptions()
+  onParamChange('meta')
+})
+
+watch(() => form.value.page_range, () => {
+  if (syncingPageRange) return
+  onParamChange('source-pages')
+})
+watch(() => form.value.page_parity, () => {
+  if (syncingPageRange) return
+  selectionExplicitEmpty = false
+  applyPageSelection()
+  onParamChange('source-pages')
+})
+
 watch(
-  [() => form.value.paper_size, () => form.value.orientation, () => form.value.page_range, () => form.value.page_parity,
+  [() => form.value.paper_size, () => form.value.orientation, () => form.value.duplex,
+    () => form.value.scaling, () => form.value.output_order,
     () => layout.value.pages_per_sheet, () => layout.value.direction, () => layout.value.border,
     () => layout.value.reverse, () => layout.value.flip_horizontal],
-  () => {
-    if (isPdf.value || isNasPdf.value) {
-      refreshPreview()
-      return
-    }
-    refreshPreview()
-  },
+  () => onParamChange('sheet-layout'),
 )
 
-watch(selectedPrinter, loadPPDOptions)
+watch(() => form.value.duplex, (value) => {
+  if (value === 'one-sided') duplexSide.value = 'all'
+})
 
 async function loadPrinters() {
   try {
@@ -765,8 +893,8 @@ async function setFile(f: File | null) {
   if (fileUrl.value) URL.revokeObjectURL(fileUrl.value)
   if (f) nasPath.value = ''
   file.value = f
-  if (f) form.value.page_range = ''
-  if (f && isImage.value) form.value.page_range = ''
+  form.value.page_range = ''
+  form.value.page_parity = 'all'
   fileUrl.value = f ? URL.createObjectURL(f) : ''
   pageCount.value = null
   if (!f) return
@@ -970,7 +1098,9 @@ onMounted(async () => {
 onUnmounted(() => {
   jobsPoller.stop()
   if (previewTimer) clearTimeout(previewTimer)
+  if (pageRangeTimer) clearTimeout(pageRangeTimer)
   previewAbort?.abort()
+  clearPdfPages()
   if (fileUrl.value) URL.revokeObjectURL(fileUrl.value)
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
@@ -1014,8 +1144,27 @@ onUnmounted(() => {
       <section class="card">
         <div class="section-head">
           <div>
-            <h2 class="card-title">{{ file || nasPath ? '文件预览' : '选择文件' }}</h2>
+            <h2 class="card-title">{{ file || nasPath ? '文档预览' : '选择文件' }}</h2>
             <p class="card-desc">支持 PDF、图片、Word / Excel / PPT、PostScript，单次一个文件</p>
+            <div v-if="file || nasPath" class="preview-view-tabs">
+              <button
+                v-if="!isImage && !isNasImage"
+                type="button"
+                class="preview-view-tab"
+                :class="{ active: previewView === 'reading' }"
+                @click="switchView('reading', 'manual')"
+              >
+                阅读视图
+              </button>
+              <button
+                type="button"
+                class="preview-view-tab"
+                :class="{ active: previewView === 'sheet' }"
+                @click="switchView('sheet', 'manual')"
+              >
+                打印版面
+              </button>
+            </div>
           </div>
           <button v-if="authMode === 'fnos'" class="btn btn-ghost btn-sm" type="button" :disabled="nasPicking" @click="pickNasFile">
             {{ nasPicking ? '打开选择器…' : '从 NAS 选择' }}
@@ -1040,11 +1189,34 @@ onUnmounted(() => {
           <button class="preview-remove" title="移除文件" aria-label="移除文件" @click="clearSource">×</button>
           <div class="preview-head">
             <span class="file-name">{{ nasName }}</span>
-            <span class="file-sub">来自 NAS · 已授权<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="isNasPdf"> · 已选 {{ selectedPages.length }} 页<template v-if="layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
+            <span class="file-sub">来自 NAS · 已授权<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="canSelectPages"> · 已选 {{ selectedPages.length }} 页<template v-if="isNasPdf && layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
           </div>
-          <div v-if="isNasPdf" class="pdf-page-grid">
+          <div v-if="form.duplex !== 'one-sided' && previewView === 'sheet' && isNasPdf && previewSheets.length" class="duplex-switch">
+            <button type="button" :class="{ active: duplexSide === 'all' }" @click="duplexSide = 'all'">全部</button>
+            <button type="button" :class="{ active: duplexSide === 'front' }" @click="duplexSide = 'front'">正面</button>
+            <button type="button" :class="{ active: duplexSide === 'back' }" @click="duplexSide = 'back'">背面</button>
+          </div>
+          <div v-if="previewView === 'reading' && !isNasImage" class="reader-shell">
+            <DocumentReader
+              :doc="readerDoc"
+              :page-count="pageCount || 0"
+              :selected-pages="selectedPages"
+              :grayscale="form.color_mode === 'monochrome'"
+              :initial-page="readerState.page"
+              :initial-scroll-top="readerState.scrollTop"
+              :loading="previewLoading"
+              :error="previewError"
+              @toggle-page="togglePage"
+              @current-page="readerState.page = $event"
+              @scroll="readerState.scrollTop = $event"
+            />
+          </div>
+          <div v-else-if="isNasPdf" class="pdf-page-grid">
+            <div v-if="!previewLoading && previewSheets.length && !visiblePreviewSheets.length" class="duplex-empty">
+              当前打印内容仅 {{ previewSheets.length }} 面，没有背面内容
+            </div>
             <div
-              v-for="sheet in previewSheets"
+              v-for="sheet in visiblePreviewSheets"
               :key="sheet.index"
               class="pdf-sheet-card"
               :class="{ 'single-page': sheet.slots.length === 1 }"
@@ -1054,9 +1226,9 @@ onUnmounted(() => {
               <div v-else class="pdf-page-loading">正在生成版面预览…</div>
               <label v-if="sheet.slots.length === 1" class="pdf-page-select" @click.stop>
                 <input type="checkbox" :checked="isPageSelected(sheet.slots[0].page)" @change="togglePage(sheet.slots[0].page)" />
-                第 {{ sheet.slots[0].page }} 页
+                {{ formatSinglePageLabel(sheet.index, sheet.slots[0].page) }}
               </label>
-              <div v-else class="pdf-sheet-label">第 {{ sheet.index + 1 }} 张（共 {{ previewSheets.length }} 张）</div>
+              <div v-else class="pdf-sheet-label">{{ formatSheetLabel(sheet.index) }}</div>
             </div>
             <div v-if="previewLoading && previewSheets.length" class="preview-refresh-badge">更新中…</div>
             <div v-if="previewLoading && !previewSheets.length" class="preview-loading">
@@ -1087,11 +1259,34 @@ onUnmounted(() => {
           <button class="preview-remove" title="移除文件" aria-label="移除文件" @click="setFile(null)">×</button>
           <div class="preview-head">
             <span class="file-name">{{ file.name }}</span>
-            <span class="file-sub">{{ formatSize(file.size) }}<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="isPdf"> · 已选 {{ selectedPages.length }} 页<template v-if="layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
+            <span class="file-sub">{{ formatSize(file.size) }}<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="canSelectPages"> · 已选 {{ selectedPages.length }} 页<template v-if="isPdf && layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
           </div>
-          <div v-if="isPdf" class="pdf-page-grid">
+          <div v-if="form.duplex !== 'one-sided' && previewView === 'sheet' && isPdf && previewSheets.length" class="duplex-switch">
+            <button type="button" :class="{ active: duplexSide === 'all' }" @click="duplexSide = 'all'">全部</button>
+            <button type="button" :class="{ active: duplexSide === 'front' }" @click="duplexSide = 'front'">正面</button>
+            <button type="button" :class="{ active: duplexSide === 'back' }" @click="duplexSide = 'back'">背面</button>
+          </div>
+          <div v-if="previewView === 'reading' && !isImage" class="reader-shell">
+            <DocumentReader
+              :doc="readerDoc"
+              :page-count="pageCount || 0"
+              :selected-pages="selectedPages"
+              :grayscale="form.color_mode === 'monochrome'"
+              :initial-page="readerState.page"
+              :initial-scroll-top="readerState.scrollTop"
+              :loading="previewLoading"
+              :error="previewError"
+              @toggle-page="togglePage"
+              @current-page="readerState.page = $event"
+              @scroll="readerState.scrollTop = $event"
+            />
+          </div>
+          <div v-else-if="isPdf" class="pdf-page-grid">
+            <div v-if="!previewLoading && previewSheets.length && !visiblePreviewSheets.length" class="duplex-empty">
+              当前打印内容仅 {{ previewSheets.length }} 面，没有背面内容
+            </div>
             <div
-              v-for="sheet in previewSheets"
+              v-for="sheet in visiblePreviewSheets"
               :key="sheet.index"
               class="pdf-sheet-card"
               :class="{ 'single-page': sheet.slots.length === 1 }"
@@ -1101,9 +1296,9 @@ onUnmounted(() => {
               <div v-else class="pdf-page-loading">正在生成版面预览…</div>
               <label v-if="sheet.slots.length === 1" class="pdf-page-select" @click.stop>
                 <input type="checkbox" :checked="isPageSelected(sheet.slots[0].page)" @change="togglePage(sheet.slots[0].page)" />
-                第 {{ sheet.slots[0].page }} 页
+                {{ formatSinglePageLabel(sheet.index, sheet.slots[0].page) }}
               </label>
-              <div v-else class="pdf-sheet-label">第 {{ sheet.index + 1 }} 张（共 {{ previewSheets.length }} 张）</div>
+              <div v-else class="pdf-sheet-label">{{ formatSheetLabel(sheet.index) }}</div>
             </div>
             <div v-if="previewLoading && previewSheets.length" class="preview-refresh-badge">更新中…</div>
             <div v-if="previewLoading && !previewSheets.length" class="preview-loading">
