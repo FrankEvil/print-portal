@@ -101,10 +101,21 @@ func decryptWithGS(ctx context.Context, src, dst, password string) error {
 	if _, err := execLookPath("gs"); err != nil {
 		return err
 	}
-	return run(ctx, "gs", "-q", "-dNOPAUSE", "-dBATCH", "-sDEVICE=pdfwrite",
+	cmd := exec.CommandContext(ctx, "gs", "-q", "-dNOPAUSE", "-dBATCH", "-dPDFSTOPONERROR",
+		"-sDEVICE=pdfwrite",
 		"-sPDFPassword="+password,
 		"-sOutputFile="+dst,
 		src)
+	out, err := cmd.CombinedOutput()
+	lower := strings.ToLower(string(out))
+	if err != nil {
+		return fmt.Errorf("gs decrypt: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	// 防御部分 Ghostscript 版本在密码错误时仍以退出码 0 退出并输出空白页的行为。
+	if strings.Contains(lower, "password did not work") || strings.Contains(lower, "cannot decrypt") {
+		return ErrPDFWrongPassword
+	}
+	return nil
 }
 
 func isPasswordError(err error) bool {

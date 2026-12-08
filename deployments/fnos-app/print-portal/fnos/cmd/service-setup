@@ -1,5 +1,93 @@
 #!/bin/bash
 
+run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$@"
+    else
+        "$@"
+    fi
+}
+
+# 读取待安装 fpk 包内 manifest 的目标版本号
+read_pkg_version() {
+    local pkg_dir manifest_file
+    pkg_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    manifest_file="${pkg_dir}/manifest"
+    sed -n 's/^version[[:space:]]*=[[:space:]]*//p' "$manifest_file" 2>/dev/null | head -1 | tr -d '[:space:]'
+}
+
+# 多镜像源自动探活预拉取并 tag 为 docker-compose.yaml 中的标准镜像名，
+# 避免单个第三方镜像源 502 或大陆直连 ghcr.io 缓慢导致初始化失败。
+prepull_image() {
+    command -v docker >/dev/null 2>&1 || return 0
+
+    local version target_image candidate reg
+    version="$(read_pkg_version)"
+    [ -n "$version" ] || return 0
+
+    target_image="${PRINT_PORTAL_IMAGE:-registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:${version}}"
+    if docker image inspect "$target_image" >/dev/null 2>&1; then
+        echo "Image already present locally: ${target_image}"
+        return 0
+    fi
+
+    if [ -n "${PRINT_PORTAL_IMAGE:-}" ]; then
+        echo "Pulling custom image: ${target_image}"
+        run_with_timeout 1200 docker pull -q "$target_image" || true
+        return 0
+    fi
+
+    for reg in registry.cn-hangzhou.aliyuncs.com ghcr.nju.edu.cn ghcr.1ms.run ghcr.io; do
+        candidate="${reg}/frankevil/print-portal:${version}"
+        echo "Probing registry: ${candidate}"
+        if ! run_with_timeout 10 docker manifest inspect "$candidate" >/dev/null 2>&1; then
+            echo "Registry unavailable: ${reg}"
+            continue
+        fi
+        echo "Pulling image from ${reg}: ${candidate}"
+        if run_with_timeout 1200 docker pull -q "$candidate"; then
+            if [ "$candidate" != "$target_image" ]; then
+                docker tag "$candidate" "$target_image"
+                docker rmi "$candidate" >/dev/null 2>&1 || true
+            fi
+            echo "Image ready locally: ${target_image}"
+            return 0
+        fi
+        echo "Pull failed from ${reg}, trying next registry"
+    done
+
+    echo "All mirror pre-pull attempts failed; falling back to docker-project pull"
+    return 0
+}
+
+# 清理非 fnOS 应用中心托管的同名容器（例如手动 docker compose up -d 产生的 project=docker），
+# 仅在目标镜像已就绪时执行，确保拉镜像失败时不中断现有服务且数据卷完全保留在 TRIM_PKGVAR。
+cleanup_unmanaged_container() {
+    command -v docker >/dev/null 2>&1 || return 0
+    docker container inspect print-portal >/dev/null 2>&1 || return 0
+
+    local version target_image proj
+    version="$(read_pkg_version)"
+    target_image="${PRINT_PORTAL_IMAGE:-registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:${version}}"
+    if [ -n "$version" ] && ! docker image inspect "$target_image" >/dev/null 2>&1; then
+        echo "Target image ${target_image} not ready locally; keeping existing container"
+        return 0
+    fi
+
+    proj="$(docker container inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' print-portal 2>/dev/null || true)"
+    if [ "$proj" != "print-portal" ]; then
+        echo "Removing unmanaged print-portal container (project=${proj:-none})"
+        docker rm -f print-portal >/dev/null 2>&1 || true
+    fi
+}
+
+service_preinst() {
+    prepull_image
+    cleanup_unmanaged_container
+}
+
 service_postinst() {
     mkdir -p "${TRIM_PKGVAR}/data" \
              "${TRIM_PKGVAR}/cups-etc" \
