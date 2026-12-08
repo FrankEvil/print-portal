@@ -218,19 +218,40 @@
 
 上传发票文件，只读取页面尺寸，不生成预览。
 
+#### POST `/api/printmode/longimage`
+
+按用户调整的纵向分页线将单张长图（JPG / PNG / WebP）切片并合成为标准多页 PDF。`multipart/form-data` 字段：
+
+| 字段 | 说明 |
+|---|---|
+| `file` / `nas_path` | 上传图片或授权 NAS 图片路径（二选一） |
+| `cuts` | JSON 归一化分页线数组（如 `[0.33, 0.67]`），为空时按纸张比例自动均分 |
+| `paper_width_mm` | 纸张宽度（mm），默认 `210` |
+| `paper_height_mm` | 纸张高度（mm），默认 `297` |
+| `margin_mm` | 页边距（mm），默认 `8` |
+
+返回 `{ "preview_id": "...", "page_count": 3, "cuts": [0.33, 0.67] }`。
+
 #### GET `/api/printmode/preview/{id}`
 
 下载/预览打印模式合成的 PDF。
 
 ### POST `/api/preview/session-from-nas`
 
-把授权 NAS 目录下的 Office / PDF / 图片 / PostScript 文档转换为 PDF，并注册为预览会话，供普通文档「阅读视图」加载真实页码。原文件不会下载到浏览器。
+把授权 NAS 目录下的 Office / PDF / 图片 / PostScript 文档转换为 PDF，并注册为预览会话，供普通文档「阅读视图」与多页打印版面加载真实页码。原文件不会下载到浏览器。
 
 请求体（JSON）：
 
 ```json
-{ "nas_path": "/vol1/文档/合同.docx" }
+{
+  "nas_path": "/vol1/文档/报表.xlsx",
+  "excel_fit_width": true,
+  "pdf_password": ""
+}
 ```
+
+- `excel_fit_width`（可选）：电子表格将所有列缩放到一页宽、纵向自动分页。
+- `pdf_password`（可选）：加密 PDF 的打开密码，仅用于本次临时解密，不持久化。
 
 响应示例：
 
@@ -404,6 +425,8 @@
 - `PUT /api/admin/printers/{name}/ppd-options`
 - `GET /api/admin/printers/{name}/maintenance`：返回驱动声明的维护能力（`maintenance.json`）
 - `POST /api/admin/printers/{name}/maintenance/{action}`：执行白名单维护动作，返回输出
+- `PUT /api/admin/printers/{name}/anti-clog`：配置喷墨智能防堵头维护策略（`{"enabled": true, "idle_days": 5, "window": "09:00-21:00"}`）
+- `POST /api/admin/printers/{name}/anti-clog/run`：立即生成并提交一张极简 DeviceCMYK 四色彩条防堵维护页，返回 `202 {"job_id": ..., "status": "pending", "printer": "..."}`
 
 ### 驱动维护清单
 

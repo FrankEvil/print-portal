@@ -280,6 +280,104 @@ func (s *Server) handlePrintModeBooklet(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// handlePrintModeLongImage 按用户调整的纵向分页线将单张长图切分成标准多页 PDF。
+func (s *Server) handlePrintModeLongImage(w http.ResponseWriter, r *http.Request) {
+	maxBytes := int64(printModeMaxUploadMB) << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes+10<<20)
+	if err := r.ParseMultipartForm(maxBytes); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "upload_too_large", "文件超过上传上限")
+		return
+	}
+	previewsDir := filepath.Join(s.cfg.DataDir, "previews")
+	if err := os.MkdirAll(previewsDir, 0o755); err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	dir, err := os.MkdirTemp(previewsDir, "longimage-")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+		return
+	}
+	success := false
+	defer func() {
+		if !success {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+
+	var src string
+	var origName string
+	if file, header, err := r.FormFile("file"); err == nil {
+		defer file.Close()
+		ext := strings.ToLower(filepath.Ext(header.Filename))
+		if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_file_type", "长图分页仅支持 JPG、PNG、WebP")
+			return
+		}
+		origName = header.Filename
+		src = filepath.Join(dir, "source"+ext)
+		if err := saveMultipartFile(file, src); err != nil {
+			writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+			return
+		}
+	} else if nasPath := strings.TrimSpace(r.FormValue("nas_path")); nasPath != "" {
+		real, err := filepath.EvalSymlinks(nasPath)
+		if err != nil || !s.allowedNASPath(real) {
+			writeError(w, http.StatusForbidden, "path_forbidden", "NAS 文件不在允许的目录内")
+			return
+		}
+		ext := strings.ToLower(filepath.Ext(real))
+		if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_file_type", "长图分页仅支持 JPG、PNG、WebP")
+			return
+		}
+		origName = filepath.Base(real)
+		src = real
+	} else {
+		writeError(w, http.StatusUnprocessableEntity, "invalid_file", "请提供图片文件或 NAS 路径")
+		return
+	}
+
+	var cuts []float64
+	if rawCuts := strings.TrimSpace(r.FormValue("cuts")); rawCuts != "" {
+		if err := json.Unmarshal([]byte(rawCuts), &cuts); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_cuts", "分页线参数格式错误")
+			return
+		}
+	}
+	marginMM := 8.0
+	if rawMargin := strings.TrimSpace(r.FormValue("margin_mm")); rawMargin != "" {
+		if n, err := strconv.ParseFloat(rawMargin, 64); err == nil && n >= 0 {
+			marginMM = n
+		}
+	}
+	opts := printmode.LongImageOptions{
+		PaperWidthMM:  parseFloat(r.FormValue("paper_width_mm"), 210),
+		PaperHeightMM: parseFloat(r.FormValue("paper_height_mm"), 297),
+		MarginMM:      marginMM,
+		Cuts:          cuts,
+	}
+	out := filepath.Join(dir, "longimage.pdf")
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	result, err := printmode.ComposeLongImage(ctx, src, out, dir, opts)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, "compose_failed", err.Error())
+		return
+	}
+	base := strings.TrimSuffix(origName, filepath.Ext(origName))
+	if base == "" {
+		base = "长图分页"
+	}
+	previewID := s.registerPreviewFile(out, base+"-分页.pdf")
+	success = true
+	writeJSON(w, http.StatusOK, map[string]any{
+		"preview_id": previewID,
+		"page_count": result.PageCount,
+		"cuts":       result.Cuts,
+	})
+}
+
 func parseFloat(value string, fallback float64) float64 {
 	if n, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil && n > 0 {
 		return n

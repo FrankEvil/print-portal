@@ -1,0 +1,5 @@
+ALTER TABLE printers ADD COLUMN anti_clog_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE printers ADD COLUMN anti_clog_idle_days INTEGER NOT NULL DEFAULT 5;
+ALTER TABLE printers ADD COLUMN anti_clog_window TEXT NOT NULL DEFAULT '09:00-21:00';
+ALTER TABLE printers ADD COLUMN anti_clog_last_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE printers ADD COLUMN anti_clog_last_error TEXT NOT NULL DEFAULT '';

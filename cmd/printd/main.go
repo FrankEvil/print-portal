@@ -108,6 +108,7 @@ func main() {
 	}()
 
 	server := api.New(cfg, store, cupsClient, jobManager, printerService, driverService, discoveryService, scanService, logger)
+	go server.AntiClog().Start(ctx)
 
 	// Retention housekeeping. The first pass runs shortly after startup and
 	// then hourly; settings are re-read on every pass so changes apply live.

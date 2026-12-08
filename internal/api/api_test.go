@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -27,6 +28,8 @@ import (
 	"github.com/liuzhaojun/print-portal/internal/printer"
 	"github.com/liuzhaojun/print-portal/internal/scan"
 	"github.com/liuzhaojun/print-portal/internal/storage"
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 )
 
 type testRunner struct{}
@@ -527,5 +530,201 @@ func TestPreviewSessionFromNAS(t *testing.T) {
 	}
 	if !bytes.Equal(getRec.Body.Bytes(), pdfContent) {
 		t.Errorf("preview content mismatch: got %q", getRec.Body.String())
+	}
+}
+
+func TestEncryptedPDFPrintAndPreviewSession(t *testing.T) {
+	ts, store := newTestServer(t)
+	p := &storage.Printer{Name: "DCP", PPDQueue: "dcp-ppd", RAWQueue: "dcp-raw", DeviceURI: "usb://x", IsDefault: true}
+	if err := store.CreatePrinter(p); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	plainPath := filepath.Join(dir, "plain.pdf")
+	encPath := filepath.Join(dir, "secret.pdf")
+	objs := []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+		"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>\nendobj\n",
+	}
+	var pdfBuf bytes.Buffer
+	pdfBuf.WriteString("%PDF-1.4\n")
+	offs := make([]int, len(objs))
+	for i, obj := range objs {
+		offs[i] = pdfBuf.Len()
+		pdfBuf.WriteString(obj)
+	}
+	xrefOff := pdfBuf.Len()
+	pdfBuf.WriteString("xref\n0 4\n0000000000 65535 f \n")
+	for _, off := range offs {
+		pdfBuf.WriteString(strings.ReplaceAll(fmt.Sprintf("%010d 00000 n \n", off), "", ""))
+	}
+	pdfBuf.WriteString(fmt.Sprintf("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", xrefOff))
+	if err := os.WriteFile(plainPath, pdfBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api.DisableConfigDir()
+	if err := api.EncryptFile(plainPath, encPath, model.NewAESConfiguration("pass99", "owner99", 256)); err != nil {
+		t.Fatalf("EncryptFile: %v", err)
+	}
+	encBytes, err := os.ReadFile(encPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postPrint := func(password string) *http.Response {
+		var buf bytes.Buffer
+		w := multipart.NewWriter(&buf)
+		part, _ := w.CreateFormFile("file", "secret.pdf")
+		_, _ = part.Write(encBytes)
+		_ = w.WriteField("printer_id", "1")
+		if password != "" {
+			_ = w.WriteField("pdf_password", password)
+		}
+		w.Close()
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/print", &buf)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		res, err := ts.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	// 1. 不传密码应返回 422 pdf_password_required
+	res := postPrint("")
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "pdf_password_required") {
+		t.Fatalf("no password: status=%d body=%s", res.StatusCode, body)
+	}
+
+	// 2. 错误密码应返回 422 invalid_pdf_password
+	res = postPrint("bad")
+	body, _ = io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "invalid_pdf_password") {
+		t.Fatalf("wrong password: status=%d body=%s", res.StatusCode, body)
+	}
+
+	// 3. 正确密码应返回 202，且落盘文件已解密
+	res = postPrint("pass99")
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusAccepted {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("valid password: status=%d body=%s", res.StatusCode, b)
+	}
+	var out struct {
+		JobID int64 `json:"job_id"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	j, _ := store.GetJob(out.JobID)
+	if j == nil || convert.NeedsPDFPassword(j.StoredPath) {
+		t.Fatalf("stored job pdf should be decrypted: %+v", j)
+	}
+}
+
+func TestPrinterAntiClogEndpoints(t *testing.T) {
+	ts, store := newTestServer(t)
+	p := &storage.Printer{Name: "EpsonL3251", PPDQueue: "epson-ppd", RAWQueue: "epson-raw", DeviceURI: "usb://epson", IsDefault: true}
+	if err := store.CreatePrinter(p); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 更新防堵头配置
+	req, _ := http.NewRequest(http.MethodPut, ts.URL+"/api/admin/printers/EpsonL3251/anti-clog",
+		strings.NewReader(`{"enabled":true,"idle_days":4,"window":"10:00-20:00"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Admin-Token", "secret")
+	res, err := ts.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("update anti-clog status=%d body=%s", res.StatusCode, b)
+	}
+	var updated storage.Printer
+	_ = json.NewDecoder(res.Body).Decode(&updated)
+	if !updated.AntiClogEnabled || updated.AntiClogIdleDays != 4 || updated.AntiClogWindow != "10:00-20:00" {
+		t.Fatalf("unexpected updated printer: %+v", updated)
+	}
+
+	// 2. 立即触发维护页打印
+	runReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/admin/printers/EpsonL3251/anti-clog/run", nil)
+	runReq.Header.Set("X-Admin-Token", "secret")
+	runRes, err := ts.Do(runReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runRes.Body.Close()
+	if runRes.StatusCode != http.StatusAccepted {
+		b, _ := io.ReadAll(runRes.Body)
+		t.Fatalf("run anti-clog status=%d body=%s", runRes.StatusCode, b)
+	}
+	var runOut struct {
+		JobID int64 `json:"job_id"`
+	}
+	_ = json.NewDecoder(runRes.Body).Decode(&runOut)
+	j, _ := store.GetJob(runOut.JobID)
+	if j == nil || j.PrintMode != "maintenance" || j.ColorMode != "color" {
+		t.Fatalf("unexpected maintenance job: %+v", j)
+	}
+}
+
+func TestPrintModeLongImage(t *testing.T) {
+	ts, _ := newTestServer(t)
+	defer ts.Close()
+
+	img := image.NewRGBA(image.Rect(0, 0, 300, 1200))
+	for y := 0; y < 1200; y++ {
+		for x := 0; x < 300; x++ {
+			img.Set(x, y, color.RGBA{220, 230, 245, 255})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	fw, _ := w.CreateFormFile("file", "long-screenshot.png")
+	_, _ = fw.Write(pngBuf.Bytes())
+	_ = w.WriteField("cuts", `[0.35, 0.7]`)
+	_ = w.WriteField("paper_width_mm", "210")
+	_ = w.WriteField("paper_height_mm", "297")
+	_ = w.WriteField("margin_mm", "8")
+	_ = w.Close()
+
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/printmode/longimage", &body)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	res, err := ts.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(res.Body)
+		t.Fatalf("longimage status=%d body=%s", res.StatusCode, b)
+	}
+	var out struct {
+		PreviewID string    `json:"preview_id"`
+		PageCount int       `json:"page_count"`
+		Cuts      []float64 `json:"cuts"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	if out.PreviewID == "" || out.PageCount != 3 || len(out.Cuts) != 2 {
+		t.Fatalf("unexpected longimage response: %+v", out)
+	}
+	previewRes, err := ts.Get(ts.URL + "/api/printmode/preview/" + out.PreviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previewRes.Body.Close()
+	if previewRes.StatusCode != http.StatusOK {
+		t.Fatalf("longimage preview status=%d", previewRes.StatusCode)
 	}
 }

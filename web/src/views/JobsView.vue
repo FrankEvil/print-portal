@@ -51,7 +51,13 @@ function refreshJobs() {
 }
 
 function canFile(j: Job) {
-  return j.source === 'web' && ['submitted','queued','printing','completed','failed'].includes(j.status)
+  return (j.source === 'web' || j.source === 'maintenance') && ['submitted','queued','printing','completed','failed'].includes(j.status)
+}
+function sourceLabel(s: Job['source']) {
+  if (s === 'web') return '网页'
+  if (s === 'test') return '测试页'
+  if (s === 'maintenance') return '维护'
+  return '本地'
 }
 function canCancel(j: Job) {
   return ['pending','converting','submitted','queued','printing','held','paused'].includes(j.status)
@@ -136,6 +142,7 @@ onUnmounted(() => {
         <option value="web">网页</option>
         <option value="local">本地</option>
         <option value="test">测试页</option>
+        <option value="maintenance">维护</option>
       </select>
       <input
         v-model="query"
@@ -153,7 +160,7 @@ onUnmounted(() => {
   <section class="card">
     <div v-if="!jobs.length" class="empty">暂无任务</div>
     <div v-else class="table-wrap">
-      <table class="table">
+      <table class="table jobs-table">
         <thead>
           <tr><th>ID</th><th>文件 / 标题</th><th>打印机</th><th>来源</th><th>参数</th><th>状态</th><th>时间</th><th>操作</th></tr>
         </thead>
@@ -161,19 +168,19 @@ onUnmounted(() => {
           <tr v-for="j in jobs" :key="j.id">
             <td data-label="ID">#{{ j.id }}</td>
             <td class="job-file-cell" data-label="文件">
-              <div class="job-file-name" style="max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ j.filename }}</div>
+              <div class="job-file-name">{{ j.filename }}</div>
               <div v-if="j.cups_user" class="admin-sub">{{ j.cups_user }}</div>
             </td>
             <td data-label="打印机">{{ j.printer_name }}</td>
-            <td data-label="来源">{{ j.source === 'web' ? '网页' : j.source === 'test' ? '测试页' : '本地' }}</td>
+            <td data-label="来源">{{ sourceLabel(j.source) }}</td>
             <td class="admin-sub" data-label="参数">{{ formatJobParams(j) }}</td>
             <td data-label="状态">
               <StatusBadge :status="j.status" />
-              <div v-if="j.error_message" class="admin-sub" style="color: var(--danger); max-width: 220px">{{ j.error_message }}</div>
+              <div v-if="j.error_message" class="admin-sub job-error-msg">{{ j.error_message }}</div>
             </td>
             <td class="admin-sub" data-label="时间">{{ new Date(j.created_at).toLocaleString('zh-CN', { hour12: false }) }}</td>
             <td data-label="操作">
-              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <div class="jobs-row-actions">
                 <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canFile(j) }" :disabled="!canFile(j)" @click="openJobFile(j.id)">查看文件</button>
                 <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canCancel(j) }" :disabled="!canCancel(j)" @click="act(j, 'cancel')">取消</button>
                 <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canRetry(j) }" :disabled="!canRetry(j)" @click="act(j, 'retry')">重试</button>

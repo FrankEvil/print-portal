@@ -21,6 +21,11 @@ export interface AdminPrinter {
   is_shared: boolean
   allow_discovery: boolean
   airprint_enabled: boolean
+  anti_clog_enabled: boolean
+  anti_clog_idle_days: number
+  anti_clog_window: string
+  anti_clog_last_at: string
+  anti_clog_last_error: string
   state: string
   state_reasons: string[]
   accepting: boolean
@@ -47,7 +52,7 @@ export interface Job {
   id: number
   printer_id: number
   printer_name: string
-  source: 'web' | 'local' | 'test'
+  source: 'web' | 'local' | 'test' | 'maintenance'
   filename: string
   source_ip: string
   cups_user: string
@@ -61,7 +66,7 @@ export interface Job {
   orientation: string
   color_mode: string
   scaling: string
-  print_mode?: 'document' | 'idcard' | 'invoice' | 'photos' | 'booklet'
+  print_mode?: 'document' | 'idcard' | 'invoice' | 'photos' | 'booklet' | 'longimage' | 'maintenance'
   status: JobStatus
   cups_job_id: string
   error_message: string

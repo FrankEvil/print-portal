@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -217,6 +218,16 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = header
 
+	pdfPassword := r.FormValue("pdf_password")
+	excelFitWidth := parseBoolFlag(r.FormValue("excel_fit_width"))
+	if srcPath == "" {
+		if err := preprocessJobFile(r.Context(), &dst, ext, pdfPassword, excelFitWidth); err != nil {
+			_ = os.Remove(dst)
+			writeConvertError(w, err)
+			return
+		}
+	}
+
 	copies := atoiDefault(r.FormValue("copies"), 1)
 	if copies < 1 {
 		copies = 1
@@ -229,7 +240,7 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 	pageParity := normalizePageParity(r.FormValue("page_parity"))
 	outputOrder := normalizeOutputOrder(r.FormValue("output_order"))
 	duplex := defaultStr(r.FormValue("duplex"), "one-sided")
-	if printMode != "document" {
+	if printMode != "document" && printMode != "longimage" {
 		// The print mode composer has already produced the final A4 pages.
 		pageRange = ""
 		// Booklet mode needs the duplex setting the user selected; ID card,
@@ -321,15 +332,32 @@ func (s *Server) handlePreviewSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
+	pdfPassword := r.FormValue("pdf_password")
+	excelFitWidth := parseBoolFlag(r.FormValue("excel_fit_width"))
 	previewPath := rawPath
-	if ext != ".pdf" {
+	if ext == ".pdf" {
+		if pdfPassword != "" || convert.NeedsPDFPassword(rawPath) {
+			previewPath = filepath.Join(dir, id+"-decrypted.pdf")
+			ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+			defer cancel()
+			if err := convert.DecryptPDF(ctx, rawPath, previewPath, pdfPassword); err != nil {
+				_ = os.Remove(rawPath)
+				_ = os.Remove(previewPath)
+				writeConvertError(w, err)
+				return
+			}
+			_ = os.Remove(rawPath)
+		}
+	} else {
 		previewPath = filepath.Join(dir, id+".pdf")
 		conv := convert.New(dir)
 		ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 		defer cancel()
-		if err := conv.ToPDF(ctx, rawPath, previewPath); err != nil {
-			os.Remove(rawPath)
-			writeError(w, http.StatusUnprocessableEntity, "preview_failed", err.Error())
+		if err := conv.ToPDFWithOptions(ctx, rawPath, previewPath, convert.ConvertOptions{
+			ExcelFitWidth: excelFitWidth,
+		}); err != nil {
+			_ = os.Remove(rawPath)
+			writeConvertError(w, err)
 			return
 		}
 		_ = os.Remove(rawPath)
@@ -345,7 +373,9 @@ func (s *Server) handlePreviewSession(w http.ResponseWriter, r *http.Request) {
 // without downloading the original Office/PostScript file to the browser.
 func (s *Server) handlePreviewSessionFromNAS(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		NASPath string `json:"nas_path"`
+		NASPath       string `json:"nas_path"`
+		ExcelFitWidth bool   `json:"excel_fit_width"`
+		PDFPassword   string `json:"pdf_password"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -384,9 +414,12 @@ func (s *Server) handlePreviewSessionFromNAS(w http.ResponseWriter, r *http.Requ
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()
 	conv := convert.New(outDir)
-	if err := conv.ToPDF(ctx, real, out); err != nil {
+	if err := conv.ToPDFWithOptions(ctx, real, out, convert.ConvertOptions{
+		ExcelFitWidth: body.ExcelFitWidth,
+		PDFPassword:   body.PDFPassword,
+	}); err != nil {
 		_ = os.Remove(out)
-		writeError(w, http.StatusUnprocessableEntity, "preview_failed", err.Error())
+		writeConvertError(w, err)
 		return
 	}
 	id := s.registerPreviewFile(out, filepath.Base(real))
@@ -550,6 +583,9 @@ func (s *Server) handlePrintNAS(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		PrinterID     int64  `json:"printer_id"`
 		Path          string `json:"path"`
+		PreviewID     string `json:"preview_id"`
+		PDFPassword   string `json:"pdf_password"`
+		ExcelFitWidth bool   `json:"excel_fit_width"`
 		PageRange     string `json:"page_range"`
 		PageParity    string `json:"page_parity"`
 		OutputOrder   string `json:"output_order"`
@@ -570,60 +606,89 @@ func (s *Server) handlePrintNAS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_printer", "printer_id is required")
 		return
 	}
-	if strings.TrimSpace(body.Path) == "" {
-		writeError(w, http.StatusUnprocessableEntity, "invalid_path", "path is required")
-		return
-	}
 	p, err := s.store.GetPrinter(body.PrinterID)
 	if err != nil || p == nil {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_printer", "printer not found")
 		return
 	}
-	src, err := filepath.Abs(filepath.Clean(body.Path))
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "invalid_path", "invalid path")
-		return
-	}
-	real, err := filepath.EvalSymlinks(src)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, "invalid_path", "file not found")
-		return
-	}
-	if !s.allowedNASPath(real) {
-		writeError(w, http.StatusForbidden, "path_forbidden", "path is outside the configured NAS roots")
-		return
-	}
-	info, err := os.Stat(real)
-	if err != nil || !info.Mode().IsRegular() {
-		writeError(w, http.StatusUnprocessableEntity, "invalid_path", "file not found")
-		return
-	}
-	filename := sanitizeFilename(filepath.Base(real))
-	ext := strings.ToLower(filepath.Ext(filename))
-	if !allowedExt[ext] {
-		writeError(w, http.StatusUnprocessableEntity, "invalid_file_type", "仅支持 PDF、JPEG、PNG、WebP、Office 文档、PostScript")
-		return
-	}
-	srcFile, err := os.Open(real)
-	if err != nil {
-		writeError(w, http.StatusForbidden, "read_failed", "cannot read selected file")
-		return
-	}
-	defer srcFile.Close()
+
+	var filename string
+	var dst string
 	_ = os.MkdirAll(filepath.Join(s.cfg.DataDir, "uploads"), 0o755)
-	dst := filepath.Join(s.cfg.DataDir, "uploads", fmt.Sprintf("%d-%s", time.Now().UnixNano(), filename))
-	out, err := os.Create(dst)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
-		return
-	}
-	if _, err := io.Copy(out, srcFile); err != nil {
+	if previewID := strings.TrimSpace(body.PreviewID); previewID != "" {
+		s.previewMu.Lock()
+		session, ok := s.previewSessions[previewID]
+		var srcPath string
+		if ok {
+			session.lastUsed = time.Now()
+			srcPath = session.path
+			filename = sanitizeFilename(session.name)
+		}
+		s.previewMu.Unlock()
+		if !ok {
+			writeError(w, http.StatusNotFound, "preview_not_found", "preview session not found or expired")
+			return
+		}
+		dst = filepath.Join(s.cfg.DataDir, "uploads", fmt.Sprintf("%d-%s.pdf", time.Now().UnixNano(), strings.TrimSuffix(filename, filepath.Ext(filename))))
+		if err := copyLocalFile(srcPath, dst); err != nil {
+			writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+			return
+		}
+	} else {
+		if strings.TrimSpace(body.Path) == "" {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "path is required")
+			return
+		}
+		src, err := filepath.Abs(filepath.Clean(body.Path))
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "invalid path")
+			return
+		}
+		real, err := filepath.EvalSymlinks(src)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "file not found")
+			return
+		}
+		if !s.allowedNASPath(real) {
+			writeError(w, http.StatusForbidden, "path_forbidden", "path is outside the configured NAS roots")
+			return
+		}
+		info, err := os.Stat(real)
+		if err != nil || !info.Mode().IsRegular() {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "file not found")
+			return
+		}
+		filename = sanitizeFilename(filepath.Base(real))
+		ext := strings.ToLower(filepath.Ext(filename))
+		if !allowedExt[ext] {
+			writeError(w, http.StatusUnprocessableEntity, "invalid_file_type", "仅支持 PDF、JPEG、PNG、WebP、Office 文档、PostScript")
+			return
+		}
+		srcFile, err := os.Open(real)
+		if err != nil {
+			writeError(w, http.StatusForbidden, "read_failed", "cannot read selected file")
+			return
+		}
+		defer srcFile.Close()
+		dst = filepath.Join(s.cfg.DataDir, "uploads", fmt.Sprintf("%d-%s", time.Now().UnixNano(), filename))
+		out, err := os.Create(dst)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+			return
+		}
+		if _, err := io.Copy(out, srcFile); err != nil {
+			out.Close()
+			_ = os.Remove(dst)
+			writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
+			return
+		}
 		out.Close()
-		_ = os.Remove(dst)
-		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
-		return
+		if err := preprocessJobFile(r.Context(), &dst, ext, body.PDFPassword, body.ExcelFitWidth); err != nil {
+			_ = os.Remove(dst)
+			writeConvertError(w, err)
+			return
+		}
 	}
-	out.Close()
 
 	copies := body.Copies
 	if copies < 1 {
@@ -960,7 +1025,7 @@ func normalizePageParity(v string) string {
 
 func normalizePrintMode(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "idcard", "invoice", "photos", "booklet":
+	case "idcard", "invoice", "photos", "booklet", "longimage", "maintenance":
 		return strings.ToLower(strings.TrimSpace(v))
 	default:
 		return "document"
@@ -980,4 +1045,60 @@ func atoiDefault(v string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+func parseBoolFlag(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func writeConvertError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, convert.ErrPDFPasswordRequired):
+		writeError(w, http.StatusUnprocessableEntity, "pdf_password_required", err.Error())
+	case errors.Is(err, convert.ErrPDFWrongPassword):
+		writeError(w, http.StatusUnprocessableEntity, "invalid_pdf_password", err.Error())
+	default:
+		writeError(w, http.StatusUnprocessableEntity, "preview_failed", err.Error())
+	}
+}
+
+// preprocessJobFile 在任务入队前解密加密 PDF 或注入 Excel 单页宽设置，
+// 确保不把明文 PDF 密码持久化到数据库。
+func preprocessJobFile(ctx context.Context, dst *string, ext, pdfPassword string, excelFitWidth bool) error {
+	if ext == ".pdf" && (pdfPassword != "" || convert.NeedsPDFPassword(*dst)) {
+		decPath := strings.TrimSuffix(*dst, ext) + "-decrypted.pdf"
+		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		if err := convert.DecryptPDF(cctx, *dst, decPath, pdfPassword); err != nil {
+			_ = os.Remove(decPath)
+			return err
+		}
+		_ = os.Remove(*dst)
+		*dst = decPath
+		return nil
+	}
+	if excelFitWidth && convert.IsExcelPath(*dst) {
+		if ext == ".xlsx" {
+			patched := strings.TrimSuffix(*dst, ext) + "-fit.xlsx"
+			if err := convert.PrepareExcelFitWidth(*dst, patched); err == nil {
+				_ = os.Remove(*dst)
+				*dst = patched
+			}
+			return nil
+		}
+		pdfOut := strings.TrimSuffix(*dst, ext) + "-fit.pdf"
+		cctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+		defer cancel()
+		conv := convert.New(filepath.Dir(*dst))
+		if err := conv.ToPDFWithOptions(cctx, *dst, pdfOut, convert.ConvertOptions{ExcelFitWidth: true}); err == nil {
+			_ = os.Remove(*dst)
+			*dst = pdfOut
+		}
+	}
+	return nil
 }

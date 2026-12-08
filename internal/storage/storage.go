@@ -113,34 +113,46 @@ func now() string { return time.Now().Format(time.RFC3339) }
 // ---- Printers ----
 
 type Printer struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	Model          string `json:"model"`
-	PPDQueue       string `json:"ppd_queue"`
-	RAWQueue       string `json:"raw_queue"`
-	DeviceURI      string `json:"device_uri"`
-	PPDFile        string `json:"ppd_file"`
-	IPPUser        string `json:"ipp_user"` // requesting-user-name for IPP jobs
-	IsDefault      bool   `json:"is_default"`
-	IsShared       bool   `json:"is_shared"`        // allow LAN access
-	AllowDiscovery bool   `json:"allow_discovery"`  // advertise via CUPS/DNS-SD
-	AirPrint       bool   `json:"airprint_enabled"` // advertise as AirPrint
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
+	ID                int64  `json:"id"`
+	Name              string `json:"name"`
+	Model             string `json:"model"`
+	PPDQueue          string `json:"ppd_queue"`
+	RAWQueue          string `json:"raw_queue"`
+	DeviceURI         string `json:"device_uri"`
+	PPDFile           string `json:"ppd_file"`
+	IPPUser           string `json:"ipp_user"` // requesting-user-name for IPP jobs
+	IsDefault         bool   `json:"is_default"`
+	IsShared          bool   `json:"is_shared"`        // allow LAN access
+	AllowDiscovery    bool   `json:"allow_discovery"`  // advertise via CUPS/DNS-SD
+	AirPrint          bool   `json:"airprint_enabled"` // advertise as AirPrint
+	AntiClogEnabled   bool   `json:"anti_clog_enabled"`
+	AntiClogIdleDays  int    `json:"anti_clog_idle_days"`
+	AntiClogWindow    string `json:"anti_clog_window"`
+	AntiClogLastAt    string `json:"anti_clog_last_at"`
+	AntiClogLastError string `json:"anti_clog_last_error"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
-const printerColumns = `id, name, model, ppd_queue, raw_queue, device_uri, ppd_file, ipp_user, is_default, is_shared, allow_discovery, airprint_enabled, created_at, updated_at`
+const printerColumns = `id, name, model, ppd_queue, raw_queue, device_uri, ppd_file, ipp_user, is_default, is_shared, allow_discovery, airprint_enabled, anti_clog_enabled, anti_clog_idle_days, anti_clog_window, anti_clog_last_at, anti_clog_last_error, created_at, updated_at`
 
 func scanPrinter(scanner interface{ Scan(...any) error }) (*Printer, error) {
 	var p Printer
-	var isDefault, isShared, allowDiscovery, airPrint int
-	if err := scanner.Scan(&p.ID, &p.Name, &p.Model, &p.PPDQueue, &p.RAWQueue, &p.DeviceURI, &p.PPDFile, &p.IPPUser, &isDefault, &isShared, &allowDiscovery, &airPrint, &p.CreatedAt, &p.UpdatedAt); err != nil {
+	var isDefault, isShared, allowDiscovery, airPrint, antiClogEnabled int
+	if err := scanner.Scan(&p.ID, &p.Name, &p.Model, &p.PPDQueue, &p.RAWQueue, &p.DeviceURI, &p.PPDFile, &p.IPPUser, &isDefault, &isShared, &allowDiscovery, &airPrint, &antiClogEnabled, &p.AntiClogIdleDays, &p.AntiClogWindow, &p.AntiClogLastAt, &p.AntiClogLastError, &p.CreatedAt, &p.UpdatedAt); err != nil {
 		return nil, err
 	}
 	p.IsDefault = isDefault == 1
 	p.IsShared = isShared == 1
 	p.AllowDiscovery = allowDiscovery == 1
 	p.AirPrint = airPrint == 1
+	p.AntiClogEnabled = antiClogEnabled == 1
+	if p.AntiClogIdleDays <= 0 {
+		p.AntiClogIdleDays = 5
+	}
+	if strings.TrimSpace(p.AntiClogWindow) == "" {
+		p.AntiClogWindow = "09:00-21:00"
+	}
 	return &p, nil
 }
 
@@ -218,6 +230,46 @@ func (s *Store) SetDefaultPrinter(id int64) error {
 	}
 	_, err := s.db.Exec(`UPDATE printers SET is_default=1, updated_at=? WHERE id=?`, now(), id)
 	return err
+}
+
+func (s *Store) UpdatePrinterAntiClog(id int64, enabled bool, idleDays int, window string) error {
+	_, err := s.db.Exec(
+		`UPDATE printers SET anti_clog_enabled=?, anti_clog_idle_days=?, anti_clog_window=?, anti_clog_last_error='', updated_at=? WHERE id=?`,
+		boolInt(enabled), idleDays, window, now(), id,
+	)
+	return err
+}
+
+func (s *Store) RecordPrinterAntiClogRun(id int64, ranAt, lastErr string) error {
+	if ranAt != "" {
+		_, err := s.db.Exec(
+			`UPDATE printers SET anti_clog_last_at=?, anti_clog_last_error=?, updated_at=? WHERE id=?`,
+			ranAt, lastErr, now(), id,
+		)
+		return err
+	}
+	_, err := s.db.Exec(
+		`UPDATE printers SET anti_clog_last_error=?, updated_at=? WHERE id=?`,
+		lastErr, now(), id,
+	)
+	return err
+}
+
+// LastCompletedJobAt 返回指定打印机最近一次成功完成任务的时间（包含网页与 AirPrint/IPP 任务）。
+func (s *Store) LastCompletedJobAt(printerID int64) (time.Time, error) {
+	var raw sql.NullString
+	err := s.db.QueryRow(
+		`SELECT MAX(updated_at) FROM jobs WHERE printer_id = ? AND status IN ('completed', 'submitted', 'queued', 'printing')`,
+		printerID,
+	).Scan(&raw)
+	if err != nil || !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return time.Time{}, err
+	}
+	t, parseErr := time.Parse(time.RFC3339, raw.String)
+	if parseErr != nil {
+		return time.Time{}, nil
+	}
+	return t, nil
 }
 
 func boolInt(v bool) int {

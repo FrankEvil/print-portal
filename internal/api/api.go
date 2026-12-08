@@ -22,6 +22,7 @@ import (
 	"github.com/liuzhaojun/print-portal/internal/discovery"
 	"github.com/liuzhaojun/print-portal/internal/driver"
 	"github.com/liuzhaojun/print-portal/internal/job"
+	"github.com/liuzhaojun/print-portal/internal/maintenance"
 	"github.com/liuzhaojun/print-portal/internal/printer"
 	"github.com/liuzhaojun/print-portal/internal/scan"
 	"github.com/liuzhaojun/print-portal/internal/storage"
@@ -37,6 +38,7 @@ type Server struct {
 	drivers   *driver.Service
 	discovery *discovery.Service
 	scans     *scan.Service
+	antiClog  *maintenance.AntiClogScheduler
 	logger    *log.Logger
 	mux       *http.ServeMux
 
@@ -66,7 +68,7 @@ func (s *Server) SweepPreviewSessions(maxAge time.Duration) int {
 			_ = os.Remove(session.path)
 			// Mode previews live in a per-composition directory holding the
 			// uploaded source images; remove that as well.
-			if base := filepath.Base(filepath.Dir(session.path)); strings.HasPrefix(base, "idcard-") || strings.HasPrefix(base, "invoice-") {
+			if base := filepath.Base(filepath.Dir(session.path)); strings.HasPrefix(base, "idcard-") || strings.HasPrefix(base, "invoice-") || strings.HasPrefix(base, "photos-") || strings.HasPrefix(base, "booklet-") || strings.HasPrefix(base, "longimage-") {
 				_ = os.RemoveAll(filepath.Dir(session.path))
 			}
 			delete(s.previewSessions, id)
@@ -85,7 +87,7 @@ func (s *Server) SweepPreviewSessions(maxAge time.Duration) int {
 	for _, entry := range entries {
 		full := filepath.Join(dir, entry.Name())
 		if entry.IsDir() {
-			if strings.HasPrefix(entry.Name(), "idcard-") || strings.HasPrefix(entry.Name(), "invoice-") || strings.HasPrefix(entry.Name(), "inspect-") {
+			if strings.HasPrefix(entry.Name(), "idcard-") || strings.HasPrefix(entry.Name(), "invoice-") || strings.HasPrefix(entry.Name(), "inspect-") || strings.HasPrefix(entry.Name(), "photos-") || strings.HasPrefix(entry.Name(), "booklet-") || strings.HasPrefix(entry.Name(), "longimage-") {
 				if info, err := entry.Info(); err == nil && info.ModTime().Before(cutoff) {
 					_ = os.RemoveAll(full)
 				}
@@ -124,12 +126,18 @@ func New(
 		drivers:         drivers,
 		discovery:       discoverySvc,
 		scans:           scanSvc,
+		antiClog:        maintenance.NewAntiClog(store, cupsClient, jobs, cfg.DataDir, logger),
 		logger:          logger,
 		mux:             http.NewServeMux(),
 		previewSessions: map[string]*previewSession{},
 	}
 	s.routes()
 	return s
+}
+
+// AntiClog 返回内置的喷墨防堵头调度器，供主进程启动后台定时巡检。
+func (s *Server) AntiClog() *maintenance.AntiClogScheduler {
+	return s.antiClog
 }
 
 func (s *Server) routes() {
@@ -153,6 +161,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/printmode/booklet", s.handlePrintModeBooklet)
 	s.mux.HandleFunc("POST /api/printmode/booklet/geometry", s.handlePrintModeBookletGeometry)
 	s.mux.HandleFunc("POST /api/printmode/photos/manual", s.handlePrintModePhotosManual)
+	s.mux.HandleFunc("POST /api/printmode/longimage", s.handlePrintModeLongImage)
 	s.mux.HandleFunc("GET /api/printmode/preview/{id}", s.handlePrintModePreview)
 	s.mux.HandleFunc("GET /api/nas/preview", s.handleNASPreview)
 	s.mux.HandleFunc("GET /api/jobs", s.handleListJobs)
@@ -185,6 +194,8 @@ func (s *Server) routes() {
 	s.admin("PUT /api/admin/printers/{name}/ppd-options", s.handlePPDOptions)
 	s.admin("GET /api/admin/printers/{name}/maintenance", s.handlePrinterMaintenance)
 	s.admin("POST /api/admin/printers/{name}/maintenance/{action}", s.handlePrinterMaintenance)
+	s.admin("PUT /api/admin/printers/{name}/anti-clog", s.handlePrinterAntiClogConfig)
+	s.admin("POST /api/admin/printers/{name}/anti-clog/run", s.handlePrinterAntiClogRun)
 	s.admin("GET /api/admin/discovery/printers", s.handleDiscoveryPrinters)
 	s.admin("POST /api/admin/discovery/scan", s.handleDiscoveryScanStart)
 	s.admin("GET /api/admin/discovery/scan/{id}", s.handleDiscoveryScanStatus)

@@ -55,6 +55,9 @@ const confirmState = ref<{
   onConfirm: () => Promise<void> | void
 } | null>(null)
 const confirmBusy = ref(false)
+const antiClogForm = ref({ enabled: false, idle_days: 5, start: '09:00', end: '21:00' })
+const antiClogSaving = ref(false)
+const antiClogRunning = ref(false)
 
 const brands = computed(() => {
   const set = new Set<string>()
@@ -590,8 +593,24 @@ function menuMaintenance() {
   if (p) openMaintenance(p)
 }
 
+function splitWindow(raw?: string): { start: string; end: string } {
+  const parts = (raw || '09:00-21:00').split('-').map((s) => s.trim())
+  const ok = (v: string) => /^\d{2}:\d{2}$/.test(v)
+  return {
+    start: parts[0] && ok(parts[0]) ? parts[0] : '09:00',
+    end: parts[1] && ok(parts[1]) ? parts[1] : '21:00',
+  }
+}
+
 async function openMaintenance(p: AdminPrinter) {
   maintenancePrinter.value = p
+  const win = splitWindow(p.anti_clog_window)
+  antiClogForm.value = {
+    enabled: !!p.anti_clog_enabled,
+    idle_days: p.anti_clog_idle_days || 5,
+    start: win.start,
+    end: win.end,
+  }
   maintenanceCaps.value = null
   maintenanceOutput.value = ''
   maintenanceLoading.value = true
@@ -607,6 +626,51 @@ async function openMaintenance(p: AdminPrinter) {
   } finally {
     maintenanceLoading.value = false
   }
+}
+
+async function saveAntiClog() {
+  const p = maintenancePrinter.value
+  if (!p) return
+  antiClogSaving.value = true
+  try {
+    const start = antiClogForm.value.start || '09:00'
+    const end = antiClogForm.value.end || '21:00'
+    const updated = await api.put<AdminPrinter>(
+      `/api/admin/printers/${encodeURIComponent(p.name)}/anti-clog`,
+      {
+        enabled: antiClogForm.value.enabled,
+        idle_days: Number(antiClogForm.value.idle_days) || 5,
+        window: `${start}-${end}`,
+      },
+    )
+    maintenancePrinter.value = { ...p, ...updated }
+    toast.success(updated.anti_clog_enabled ? '喷头防堵头定时维护已启用' : '喷头防堵头定时维护已关闭')
+    refreshPrinters()
+  } catch (e) {
+    toast.error((e as Error).message)
+  } finally {
+    antiClogSaving.value = false
+  }
+}
+
+async function runAntiClogNow() {
+  const p = maintenancePrinter.value
+  if (!p) return
+  antiClogRunning.value = true
+  try {
+    const res = await api.post<{ job_id: number }>(`/api/admin/printers/${encodeURIComponent(p.name)}/anti-clog/run`)
+    toast.success(`已提交 CMYK 喷头防堵维护页（任务 #${res.job_id}）`)
+    refreshPrinters()
+  } catch (e) {
+    toast.error((e as Error).message)
+  } finally {
+    antiClogRunning.value = false
+  }
+}
+
+function formatAntiClogTime(iso: string) {
+  if (!iso) return '尚未执行'
+  return new Date(iso).toLocaleString('zh-CN', { hour12: false })
 }
 
 async function runMaintenance(action: MaintenanceAction) {
@@ -723,7 +787,9 @@ onUnmounted(() => {
           <tr v-for="p in printers" :key="p.id">
             <td class="printer-name-cell">
               <strong>{{ p.name }}</strong>
-              <div class="model-label">{{ prettyModel(p) }}<span v-if="p.is_default"> · 默认</span></div>
+              <div class="model-label">
+                {{ prettyModel(p) }}<span v-if="p.is_default"> · 默认</span><span v-if="p.anti_clog_enabled" class="anti-clog-pill"> · 防堵头 {{ p.anti_clog_idle_days }}天</span>
+              </div>
             </td>
             <td class="queue-cell" data-label="队列">
               <div class="queue-line"><span class="queue-tag is-ppd">PPD</span><span class="queue-name">{{ p.ppd_queue }}</span></div>
@@ -755,7 +821,7 @@ onUnmounted(() => {
         <div class="printer-mobile-head">
           <div class="printer-mobile-title">
             <strong>{{ p.name }}</strong>
-            <small>{{ prettyModel(p) }}<span v-if="p.is_default"> · 默认</span></small>
+            <small>{{ prettyModel(p) }}<span v-if="p.is_default"> · 默认</span><span v-if="p.anti_clog_enabled" class="anti-clog-pill"> · 防堵头 {{ p.anti_clog_idle_days }}天</span></small>
           </div>
           <StatusBadge :status="p.state" />
         </div>
@@ -1054,36 +1120,86 @@ onUnmounted(() => {
     </div>
   </Teleport>
 
-  <!-- Driver-declared maintenance actions -->
+  <!-- Driver-declared maintenance actions & ink anti-clog -->
   <Teleport to="body">
     <div v-if="maintenancePrinter" class="modal-overlay" @click.self="maintenancePrinter = null">
-      <div class="modal" style="max-width: 560px">
+      <div class="modal maintenance-modal">
         <div class="modal-head">
           <div>
             <h2 class="card-title">设备维护</h2>
             <p class="card-desc">{{ maintenancePrinter.name }}</p>
           </div>
-          <button class="modal-close" @click="maintenancePrinter = null">×</button>
+          <button class="modal-close" aria-label="关闭" @click="maintenancePrinter = null">×</button>
         </div>
-        <div v-if="maintenanceLoading" class="empty">正在读取驱动维护能力…</div>
-        <div v-else-if="maintenanceCaps?.status === 'parsing'" class="empty">
-          正在异步解析驱动维护能力，请稍后重试…
-        </div>
-        <div v-else-if="!maintenanceCaps?.actions?.length" class="empty">
-          {{ maintenanceCaps?.message || '当前驱动未提供维护接口。' }}仍可使用 CUPS 状态、PPD 选项和测试页。
-        </div>
-        <div v-else class="maintenance-list">
-          <div v-for="action in maintenanceCaps.actions" :key="action.id" class="maintenance-item">
-            <div>
-              <strong>{{ action.label }}</strong>
-              <p class="card-desc">{{ action.description || '由驱动提供的维护操作' }}</p>
+
+        <section class="edit-section">
+          <div class="anti-clog-head">
+            <h3 class="wizard-title">喷墨智能防堵头维护</h3>
+            <label class="toggle-switch">
+              <input v-model="antiClogForm.enabled" type="checkbox" />
+              <span class="toggle-track" aria-hidden="true"></span>
+              <span class="toggle-label">{{ antiClogForm.enabled ? '已启用' : '未启用' }}</span>
+            </label>
+          </div>
+          <p class="anti-clog-desc">
+            连续多天无任何打印任务时，在指定时段自动打印一条顶部 2cm 极简 CMYK 彩条唤醒喷嘴（激光机无需开启）。
+          </p>
+
+          <div class="anti-clog-grid" :class="{ 'is-muted': !antiClogForm.enabled }">
+            <div class="field">
+              <label>闲置触发天数</label>
+              <div class="input-suffix">
+                <input v-model.number="antiClogForm.idle_days" type="number" min="1" max="30" class="input" />
+                <span>天（1–30）</span>
+              </div>
             </div>
-            <button class="btn btn-ghost btn-sm" :disabled="!!maintenanceRunning" @click="runMaintenance(action)">
-              {{ maintenanceRunning === action.id ? '执行中…' : '执行' }}
+            <div class="field">
+              <label>允许唤醒时段</label>
+              <div class="time-range-row">
+                <input v-model="antiClogForm.start" type="time" class="input" />
+                <span class="time-range-sep">至</span>
+                <input v-model="antiClogForm.end" type="time" class="input" />
+              </div>
+            </div>
+          </div>
+
+          <div class="anti-clog-meta">
+            <span>上次维护：{{ formatAntiClogTime(maintenancePrinter.anti_clog_last_at) }}</span>
+            <span v-if="maintenancePrinter.anti_clog_last_error" class="anti-clog-err">{{ maintenancePrinter.anti_clog_last_error }}</span>
+          </div>
+
+          <div class="anti-clog-actions">
+            <button class="btn btn-primary btn-sm" :disabled="antiClogSaving" @click="saveAntiClog">
+              {{ antiClogSaving ? '保存中…' : '保存防堵策略' }}
+            </button>
+            <button class="btn btn-ghost btn-sm" :disabled="antiClogRunning" @click="runAntiClogNow">
+              {{ antiClogRunning ? '提交中…' : '立即打印 CMYK 防堵页' }}
             </button>
           </div>
-        </div>
-        <pre v-if="maintenanceOutput" class="maintenance-output">{{ maintenanceOutput }}</pre>
+        </section>
+
+        <section class="edit-section">
+          <h3 class="wizard-title" style="margin-bottom: 10px">驱动维护工具</h3>
+          <div v-if="maintenanceLoading" class="maintenance-empty">正在读取驱动维护能力…</div>
+          <div v-else-if="maintenanceCaps?.status === 'parsing'" class="maintenance-empty">
+            正在异步解析驱动维护能力，请稍后重试…
+          </div>
+          <div v-else-if="!maintenanceCaps?.actions?.length" class="maintenance-empty">
+            {{ maintenanceCaps?.message || '当前驱动未提供厂商维护接口。' }}仍可使用 CUPS 状态、PPD 选项和测试页。
+          </div>
+          <div v-else class="maintenance-list">
+            <div v-for="action in maintenanceCaps.actions" :key="action.id" class="maintenance-item">
+              <div>
+                <strong>{{ action.label }}</strong>
+                <p class="card-desc">{{ action.description || '由驱动提供的维护操作' }}</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" :disabled="!!maintenanceRunning" @click="runMaintenance(action)">
+                {{ maintenanceRunning === action.id ? '执行中…' : '执行' }}
+              </button>
+            </div>
+          </div>
+          <pre v-if="maintenanceOutput" class="maintenance-output">{{ maintenanceOutput }}</pre>
+        </section>
       </div>
     </div>
   </Teleport>

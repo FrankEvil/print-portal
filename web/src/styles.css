@@ -3734,10 +3734,61 @@ table.table {
   box-sizing: border-box;
 }
 
-/* Conditional actions keep their slot instead of being added/removed from the
-   DOM on every state change. */
+/* 隐藏的条件按钮不再占布局宽度，避免桌面端与平板端出现空白错位。 */
 .btn.is-hidden {
-  visibility: hidden;
+  display: none;
+}
+
+/* 任务管理表格：桌面端防止短列竖排折行，操作按钮单行左对齐且适配 1280px 屏幕免横向裁切 */
+.jobs-table th,
+.jobs-table td {
+  padding: 11px 10px;
+}
+
+.jobs-table th {
+  white-space: nowrap;
+}
+
+.jobs-table td[data-label="ID"],
+.jobs-table td[data-label="来源"],
+.jobs-table td[data-label="状态"] {
+  white-space: nowrap;
+}
+
+.jobs-table td[data-label="时间"] {
+  width: 96px;
+  white-space: normal;
+  line-height: 1.45;
+}
+
+.jobs-table .job-file-name {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jobs-table td[data-label="打印机"] {
+  min-width: 108px;
+}
+
+.jobs-table td[data-label="参数"] {
+  min-width: 140px;
+}
+
+.jobs-table .job-error-msg {
+  color: var(--danger);
+  max-width: 200px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.jobs-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 
 .job-item {
@@ -3873,9 +3924,30 @@ table.table {
     min-width: 72px;
   }
 
-  /* On phones the hidden placeholder buttons must not consume any width. */
-  .btn.is-hidden {
-    display: none;
+  /* 手机端卡片模式下取消桌面表格的最小宽度与不换行约束，避免撑破卡片 */
+  .jobs-table td {
+    padding: 5px 0;
+  }
+
+  .jobs-table td[data-label="ID"],
+  .jobs-table td[data-label="来源"],
+  .jobs-table td[data-label="状态"],
+  .jobs-table td[data-label="时间"],
+  .jobs-table td[data-label="打印机"],
+  .jobs-table td[data-label="参数"] {
+    width: auto;
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .jobs-table .job-error-msg {
+    max-width: 100%;
+  }
+
+  .jobs-row-actions {
+    flex-wrap: wrap;
+    white-space: normal;
   }
 }
 
@@ -4186,6 +4258,464 @@ table.table {
 }
 
 .reader-state.error { color: var(--danger); }
+
+.pdf-password-box {
+  padding: 24px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface-2);
+  margin: 8px 0 12px;
+}
+
+.pdf-password-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+
+.pdf-password-desc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+.pdf-password-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 420px;
+}
+
+.pdf-password-form .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.excel-fit-toggle {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.excel-fit-toggle input[type='checkbox'] {
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+.excel-fit-toggle span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.excel-fit-toggle strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.excel-fit-toggle small {
+  font-size: 11.5px;
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+.anti-clog-pill {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.maintenance-modal {
+  width: min(560px, 100%);
+}
+
+.anti-clog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.anti-clog-desc {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.toggle-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  transition: background 0.18s ease;
+}
+
+.toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform 0.18s ease;
+}
+
+.toggle-switch input:checked + .toggle-track {
+  background: var(--accent);
+}
+
+.toggle-switch input:checked + .toggle-track::after {
+  transform: translateX(16px);
+}
+
+.toggle-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+.anti-clog-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr);
+  gap: 12px;
+  margin-top: 14px;
+  transition: opacity 0.18s ease;
+}
+
+.anti-clog-grid.is-muted {
+  opacity: 0.58;
+}
+
+.input-suffix {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.input-suffix .input {
+  width: 84px;
+  flex: 0 0 84px;
+}
+
+.input-suffix span {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.time-range-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.time-range-row .input {
+  min-width: 0;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.time-range-sep {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.anti-clog-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.anti-clog-err {
+  color: var(--danger);
+}
+
+.anti-clog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.maintenance-empty {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
+@media (max-width: 640px) {
+  .anti-clog-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .anti-clog-actions {
+    flex-direction: column;
+  }
+
+  .anti-clog-actions .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* ---------- Long image splitter ---------- */
+.long-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.long-banner.is-highlight {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.long-splitter {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.long-splitter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.long-splitter-tabs,
+.long-splitter-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.long-splitter-tabs button {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.long-splitter-tabs button.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.long-margin-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.select-compact {
+  height: 26px;
+  padding: 0 22px 0 8px;
+  font-size: 12px;
+}
+
+.long-splitter-scroll {
+  max-height: min(64vh, 680px);
+  overflow: auto;
+  padding: 14px 18px 28px;
+}
+
+.long-splitter-hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.long-stage {
+  position: relative;
+  width: min(100%, 540px);
+  margin: 0 auto;
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.long-stage.is-adding {
+  cursor: crosshair;
+}
+
+.long-stage-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+
+.long-stage-img.grayscale,
+.long-preview-img.grayscale {
+  filter: grayscale(1);
+}
+
+.long-seg-badge {
+  position: absolute;
+  left: 8px;
+  transform: translateY(8px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.72);
+  pointer-events: none;
+}
+
+.long-cut-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 22px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 3;
+}
+
+.long-cut-line::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 2px dashed #ef4444;
+}
+
+.long-cut-line.dragging::before {
+  border-top-style: solid;
+  border-top-width: 3px;
+}
+
+.long-cut-handle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: #ef4444;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.35);
+}
+
+.long-cut-del {
+  border: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.long-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 14px;
+  padding: 16px;
+  max-height: min(64vh, 680px);
+  overflow: auto;
+}
+
+.long-preview-card {
+  position: relative;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+}
+
+.long-preview-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.long-preview-label {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.72);
+  white-space: nowrap;
+}
 
 @media (max-width: 900px) {
   .reader-shell { height: 62vh; min-height: 420px; }

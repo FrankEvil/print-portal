@@ -18,9 +18,14 @@ const modeLabels: Record<string, string> = {
   invoice: '发票',
   photos: '图片打印',
   booklet: '书籍打印',
+  longimage: '长图分页',
+  maintenance: '喷头防堵维护',
 }
 
 export function formatJobParams(job: Job): string {
+  if (job.source === 'maintenance' || job.print_mode === 'maintenance') {
+    return '喷头防堵维护 · 彩色 CMYK 彩条 · 1 份'
+  }
   if (job.source === 'test') {
     const parts = ['测试页', `${job.copies || 1} 份`, job.paper_size || 'A4']
     if (job.duplex) parts.push(duplexLabels[job.duplex] || job.duplex)

@@ -9,11 +9,12 @@ import { formatJobParams } from '../jobDisplay'
 import { mergeById, createPoller, type TaskOptions } from '../utils/refresh'
 import StatusBadge from '../components/StatusBadge.vue'
 import DocumentReader from '../components/DocumentReader.vue'
+import LongImageSplitter from '../components/LongImageSplitter.vue'
 import IdCardPrintPanel from '../components/IdCardPrintPanel.vue'
 import InvoicePrintPanel from '../components/InvoicePrintPanel.vue'
 import ImagePrintPanel from '../components/ImagePrintPanel.vue'
 import BookletPrintPanel from '../components/BookletPrintPanel.vue'
-import { usePdfPreview } from '../composables/usePdfPreview'
+import { isPdfPasswordError, usePdfPreview } from '../composables/usePdfPreview'
 
 type PreviewView = 'reading' | 'sheet'
 type ParamIntent = 'source-pages' | 'sheet-layout' | 'appearance' | 'meta'
@@ -41,6 +42,14 @@ const pageCount = ref<number | null>(null)
 const previewUrl = ref('')
 const readerDoc = shallowRef<PDFDocumentProxy | null>(null)
 const readerUrl = ref('')
+const excelFitWidth = ref(true)
+const pdfPassword = ref('')
+const pdfPasswordInput = ref('')
+const pdfPasswordPrompt = ref<'none' | 'required' | 'incorrect'>('none')
+const longImageMode = ref(false)
+const longImageCuts = ref<number[]>([])
+const longImageMarginMm = ref(8)
+const imageDims = ref<{ width: number; height: number } | null>(null)
 const previewLoading = ref(false)
 const previewError = ref('')
 const previewProgress = ref({ done: 0, total: 0, stage: '' })
@@ -83,7 +92,17 @@ const nasPreviewUrl = computed(() => nasPath.value ? apiUrl(`/api/nas/preview?pa
 const isNasPdf = computed(() => nasPath.value.toLowerCase().endsWith('.pdf'))
 const isNasImage = computed(() => ['.jpg', '.jpeg', '.png', '.webp'].some((ext) => nasPath.value.toLowerCase().endsWith(ext)))
 const isPdf = computed(() => !!(file.value && file.value.name.toLowerCase().endsWith('.pdf')))
-const showPageRange = computed(() => !isImage.value && !isNasImage.value)
+const isExcel = computed(() => {
+  const n = (file.value?.name || nasPath.value || '').toLowerCase()
+  return ['.xlsx', '.xls', '.ods'].some((ext) => n.endsWith(ext))
+})
+const showPageRange = computed(() => (!isImage.value && !isNasImage.value) || longImageMode.value)
+const isTallImage = computed(() => !!(imageDims.value && imageDims.value.width > 0 && imageDims.value.height / imageDims.value.width >= 2.0))
+const paperPhysicalSize = computed(() => {
+  let [width, height] = paperSizeMm[form.value.paper_size] || paperSizeMm.A4
+  if (form.value.orientation === 'landscape') [width, height] = [height, width]
+  return { width, height }
+})
 const isImage = computed(() => {
   const n = file.value?.name.toLowerCase() || ''
   return ['.jpg', '.jpeg', '.png', '.webp'].some((ext) => n.endsWith(ext))
@@ -222,6 +241,23 @@ function onParamChange(intent: ParamIntent) {
 }
 
 const canSelectPages = computed(() => !isImage.value && !isNasImage.value && (pageCount.value || 0) > 0)
+
+function onPreviewImageLoad(e: Event) {
+  const img = e.target as HTMLImageElement | null
+  if (!img || !img.naturalWidth || !img.naturalHeight) return
+  imageDims.value = { width: img.naturalWidth, height: img.naturalHeight }
+}
+
+function toggleLongImageMode(enable: boolean) {
+  longImageMode.value = enable
+  if (enable) {
+    pageCount.value = longImageCuts.value.length + 1
+  } else {
+    pageCount.value = 1
+    form.value.page_range = ''
+    form.value.page_parity = 'all'
+  }
+}
 
 const hasSelectedPages = computed(() => {
   if (!canSelectPages.value) return true
@@ -493,7 +529,20 @@ function previewSource() {
     isNasPdf: isNasPdf.value,
     nasPreviewUrl: (path: string) => apiUrl(`/api/nas/preview?path=${encodeURIComponent(path)}`),
     pdfUrl: readerUrl.value || undefined,
+    password: pdfPassword.value || undefined,
   }
+}
+
+function submitPdfPassword() {
+  const pw = pdfPasswordInput.value
+  if (!pw) {
+    toast.error('请输入 PDF 打开密码')
+    return
+  }
+  pdfPassword.value = pw
+  pdfPasswordPrompt.value = 'none'
+  previewError.value = ''
+  void refreshPreviewNow()
 }
 
 async function closePreviewDoc() {
@@ -590,22 +639,23 @@ async function drawSheet(doc: PDFDocumentProxy, geometry: LayoutGeometry, sheetI
 }
 
 
-// buildPreview is the whole pipeline: render locally, ask for the geometry,
-// then draw each sheet. Nothing is uploaded, so a 35 MB file previews as fast as
-// a small one.
+// buildPreview 统一承担 PDF 与服务端转换后 Office/PS 文档的预览管线：
+// 测量文档页数与比例 → 请求版面几何 → 本地绘制每一张打印纸。
 async function buildPreview(): Promise<void> {
-  if (!isPdf.value && !isNasPdf.value) return
+  if (isImage.value || isNasImage.value) return
+  if (!isPdf.value && !isNasPdf.value && !readerUrl.value) return
   const token = ++previewBuildToken
   previewLoading.value = true
   previewError.value = ''
-  previewProgress.value = { done: 0, total: 0, stage: '正在读取文件' }
+  previewProgress.value = { done: 0, total: 0, stage: '正在读取文档' }
   try {
-    // loadPreviewDocument reuses the open document when the file is unchanged,
-    // so changing printer or paper never downloads the file again.
+    // loadPreviewDocument 按文件源缓存已打开的 PDFDocumentProxy，
+    // 切换纸张、方向、每张页数时不会重新下载或重新转换。
     const doc = await loadPreviewDocument()
     readerDoc.value = doc
     if (token !== previewBuildToken) return
     if (!doc) return
+    pdfPasswordPrompt.value = 'none'
     const { count, aspect } = await measurePreviewDocument(doc)
     if (token !== previewBuildToken) return
     pageCount.value = count
@@ -651,6 +701,14 @@ async function buildPreview(): Promise<void> {
     }
   } catch (e) {
     if (token !== previewBuildToken) return
+    const pwErr = isPdfPasswordError(e)
+    if (pwErr) {
+      pdfPasswordPrompt.value = pwErr
+      readerDoc.value = null
+      clearSheets()
+      previewError.value = ''
+      return
+    }
     previewError.value = (e as Error).message || '版面预览生成失败'
   } finally {
     if (token === previewBuildToken) previewLoading.value = false
@@ -663,11 +721,19 @@ async function ensurePreviewSession(): Promise<string> {
   if (!previewSessionPromise) {
     const fd = new FormData()
     fd.append('file', file.value)
+    if (isExcel.value) fd.append('excel_fit_width', excelFitWidth.value ? '1' : '0')
+    if (pdfPassword.value) fd.append('pdf_password', pdfPassword.value)
     uploadProgress.value = 0
+    previewProgress.value = { done: 0, total: 0, stage: '正在上传文件' }
     previewSessionPromise = api.uploadWithProgress<{ preview_id: string }>(
       '/api/preview/session',
       fd,
-      (ratio) => { uploadProgress.value = ratio },
+      (ratio) => {
+        uploadProgress.value = ratio
+        if (ratio >= 1) {
+          previewProgress.value = { done: 0, total: 0, stage: '正在服务端转换为 PDF…' }
+        }
+      },
     )
       .then((res) => {
         previewSessionId = res.preview_id
@@ -684,7 +750,12 @@ async function ensurePreviewSession(): Promise<string> {
 async function ensureNasReaderSession(): Promise<string> {
   if (nasReaderSessionId) return nasReaderSessionId
   if (!nasReaderSessionPromise) {
-    nasReaderSessionPromise = api.post<{ preview_id: string }>('/api/preview/session-from-nas', { nas_path: nasPath.value })
+    previewProgress.value = { done: 0, total: 0, stage: '正在服务端转换为 PDF…' }
+    nasReaderSessionPromise = api.post<{ preview_id: string }>('/api/preview/session-from-nas', {
+      nas_path: nasPath.value,
+      excel_fit_width: isExcel.value ? excelFitWidth.value : false,
+      pdf_password: pdfPassword.value || undefined,
+    })
       .then((res) => {
         nasReaderSessionId = res.preview_id
         return res.preview_id
@@ -693,30 +764,6 @@ async function ensureNasReaderSession(): Promise<string> {
   }
   return nasReaderSessionPromise
 }
-
-async function loadReaderDocument(url: string): Promise<void> {
-  if (!url) return
-  if (readerUrl.value === url && readerDoc.value) return
-  const token = ++readerLoadToken
-  readerUrl.value = url
-  try {
-    const doc = await loadPreviewDocument()
-    if (token !== readerLoadToken) return
-    readerDoc.value = doc
-    if (doc) {
-      pageCount.value = doc.numPages
-      applyPageSelection()
-      if (!selectedPages.value.length && !selectionExplicitEmpty && !form.value.page_range.trim() && form.value.page_parity === 'all') {
-        selectedPages.value = Array.from({ length: doc.numPages }, (_, index) => index + 1)
-      }
-    }
-  } catch (e) {
-    if (token !== readerLoadToken) return
-    readerDoc.value = null
-    console.warn('[PrintPortal] 加载阅读视图 PDF 失败', e)
-  }
-}
-
 
 async function refreshPreviewNow() {
   previewAbort?.abort()
@@ -737,60 +784,22 @@ async function refreshPreviewNow() {
     await buildPreview()
     return
   }
+  // 非 PDF 文档（Office / PostScript）首次经服务端转成 PDF 会话后，
+  // 统一复用前端 PDF.js 多页阅读与 N-up 版面预览管线。
   const controller = new AbortController()
   previewAbort = controller
   previewLoading.value = true
   previewError.value = ''
   try {
-    const fd = new FormData()
-    let usedSessionKind: 'upload' | 'nas'
-    if (file.value) {
-      usedSessionKind = 'upload'
-      const sessionId = await ensurePreviewSession()
-      if (previewAbort !== controller) return
-      fd.append('preview_id', sessionId)
-      void loadReaderDocument(apiUrl(`/api/printmode/preview/${sessionId}`))
-    } else {
-      usedSessionKind = 'nas'
-      const readerSessionId = await ensureNasReaderSession()
-      if (previewAbort !== controller) return
-      fd.append('preview_id', readerSessionId)
-      void loadReaderDocument(apiUrl(`/api/printmode/preview/${readerSessionId}`))
-    }
-    fd.append('paper_size', form.value.paper_size)
-    fd.append('orientation', form.value.orientation)
-    fd.append('color_mode', form.value.color_mode)
-    fd.append('scaling', form.value.scaling)
-    fd.append('page', String(previewPage.value))
-    const headers: Record<string, string> = {}
-    if (adminToken.value) headers['X-Admin-Token'] = adminToken.value
-    const res = await fetch(apiUrl('/api/preview'), { method: 'POST', body: fd, signal: controller.signal, headers })
-    if (!res.ok) {
-      let message = '预览生成失败'
-      let code = ''
-      try {
-        const body = await res.json()
-        message = body?.error?.message || message
-        code = body?.error?.code || ''
-      } catch {
-        /* ignore */
-      }
-      if (code === 'preview_not_found') {
-        if (usedSessionKind === 'upload') previewSessionId = ''
-        else nasReaderSessionId = ''
-        readerUrl.value = ''
-      }
-      throw new Error(message)
-    }
-    const blob = await res.blob()
+    const sessionId = file.value ? await ensurePreviewSession() : await ensureNasReaderSession()
     if (previewAbort !== controller) return
-    if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
-    previewUrl.value = URL.createObjectURL(blob)
+    readerUrl.value = apiUrl(`/api/printmode/preview/${sessionId}`)
+    await buildPreview()
   } catch (e) {
+    if (previewAbort !== controller) return
     if ((e as Error).name === 'AbortError') return
-    previewError.value = (e as Error).message || '预览生成失败'
-  } finally {
-    if (previewAbort === controller) previewLoading.value = false
+    previewError.value = (e as Error).message || '文档转换预览失败'
+    previewLoading.value = false
   }
 }
 
@@ -807,10 +816,32 @@ watch([file, nasPath], () => {
   nasReaderSessionPromise = null
   readerUrl.value = ''
   readerLoadToken++
+  pdfPassword.value = ''
+  pdfPasswordInput.value = ''
+  pdfPasswordPrompt.value = 'none'
+  longImageMode.value = false
+  longImageCuts.value = []
+  imageDims.value = null
   selectionExplicitEmpty = false
   clearPdfPages()
   switchView('reading', 'auto')
   refreshPreview()
+})
+
+watch(() => longImageCuts.value.length, (len) => {
+  if (longImageMode.value) pageCount.value = len + 1
+})
+
+watch(excelFitWidth, () => {
+  if (!isExcel.value || (!file.value && !nasPath.value)) return
+  previewSessionId = ''
+  previewSessionPromise = null
+  nasReaderSessionId = ''
+  nasReaderSessionPromise = null
+  readerUrl.value = ''
+  pageCount.value = null
+  clearPdfPages()
+  void refreshPreviewNow()
 })
 
 watch(selectedPrinter, () => {
@@ -877,7 +908,7 @@ function refreshJobs() {
 }
 
 function canViewJobFile(j: Job) {
-  return j.source === 'web' && ['submitted', 'queued', 'printing', 'completed', 'failed'].includes(j.status)
+  return (j.source === 'web' || j.source === 'maintenance') && ['submitted', 'queued', 'printing', 'completed', 'failed'].includes(j.status)
 }
 function canCancelJob(j: Job) {
   return ['pending', 'converting', 'submitted', 'queued', 'printing', 'held', 'paused'].includes(j.status)
@@ -995,6 +1026,7 @@ function validatePageRange(range: string, total: number): string {
 async function submit() {
   if (!file.value && !nasPath.value) return toast.error('请先选择文件')
   if (!selectedPrinter.value) return toast.error('请先选择打印机')
+  if (pdfPasswordPrompt.value !== 'none') return toast.error('请先输入 PDF 打开密码解锁')
   if (!hasSelectedPages.value) return toast.error('请至少选择一页')
   if (pageCount.value) {
     const rangeError = validatePageRange(form.value.page_range, pageCount.value)
@@ -1003,14 +1035,44 @@ async function submit() {
   submitting.value = true
   try {
     let res: { job_id: number; printer: string }
-    if (nasPath.value) {
-      res = await api.post<{ job_id: number; printer: string }>('/api/print/nas', {
+    if (longImageMode.value && (isImage.value || isNasImage.value)) {
+      const composeFd = new FormData()
+      if (file.value) composeFd.append('file', file.value)
+      else composeFd.append('nas_path', nasPath.value)
+      composeFd.append('cuts', JSON.stringify(longImageCuts.value))
+      composeFd.append('paper_width_mm', String(paperPhysicalSize.value.width))
+      composeFd.append('paper_height_mm', String(paperPhysicalSize.value.height))
+      composeFd.append('margin_mm', String(longImageMarginMm.value))
+      const composed = await api.upload<{ preview_id: string; page_count: number }>('/api/printmode/longimage', composeFd)
+      const printFd = new FormData()
+      printFd.append('preview_id', composed.preview_id)
+      printFd.append('print_mode', 'longimage')
+      printFd.append('printer_id', String(selectedPrinter.value))
+      for (const [k, v] of Object.entries(form.value)) printFd.append(k, String(v))
+      printFd.append('ppd_options', JSON.stringify(extraPPDOptions.value))
+      printFd.append('layout_options', JSON.stringify(layoutOptionsPayload.value))
+      res = await api.upload<{ job_id: number; printer: string }>('/api/print', printFd)
+    } else if (nasPath.value) {
+      const sendNas = (usePreviewId: boolean) => api.post<{ job_id: number; printer: string }>('/api/print/nas', {
         printer_id: selectedPrinter.value,
         path: nasPath.value,
+        preview_id: usePreviewId && nasReaderSessionId ? nasReaderSessionId : undefined,
+        pdf_password: pdfPassword.value || undefined,
+        excel_fit_width: isExcel.value ? excelFitWidth.value : false,
         ...form.value,
         ppd_options: JSON.stringify(extraPPDOptions.value),
         layout_options: JSON.stringify(layoutOptionsPayload.value),
       })
+      try {
+        res = await sendNas(true)
+      } catch (e) {
+        if (e instanceof ApiRequestError && e.code === 'preview_not_found') {
+          nasReaderSessionId = ''
+          res = await sendNas(false)
+        } else {
+          throw e
+        }
+      }
     } else {
       const makeForm = () => {
         const fd = new FormData()
@@ -1018,6 +1080,8 @@ async function submit() {
         // re-uploading tens of megabytes would delay printing by minutes.
         if (previewSessionId) fd.append('preview_id', previewSessionId)
         else fd.append('file', file.value!)
+        if (pdfPassword.value) fd.append('pdf_password', pdfPassword.value)
+        if (isExcel.value) fd.append('excel_fit_width', excelFitWidth.value ? '1' : '0')
         fd.append('printer_id', String(selectedPrinter.value))
         for (const [k, v] of Object.entries(form.value)) fd.append(k, String(v))
         fd.append('ppd_options', JSON.stringify(extraPPDOptions.value))
@@ -1042,6 +1106,9 @@ async function submit() {
     // document again with different settings. They can clear it with the × button.
     refreshJobs()
   } catch (e) {
+    if (e instanceof ApiRequestError && (e.code === 'pdf_password_required' || e.code === 'invalid_pdf_password')) {
+      pdfPasswordPrompt.value = e.code === 'invalid_pdf_password' ? 'incorrect' : 'required'
+    }
     toast.error((e as Error).message)
   } finally {
     submitting.value = false
@@ -1179,7 +1246,7 @@ onUnmounted(() => {
           @dragleave.prevent="dragging = false"
           @drop.prevent="onDrop"
         >
-          <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.ps" @change="onFileChange" />
+          <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.ods,.ppt,.pptx,.ps" @change="onFileChange" />
           <div class="dropzone-icon">＋</div>
           <div><strong>拖拽文件到这里</strong>，或点击选择</div>
           <div class="file-sub">最大 200MB</div>
@@ -1189,9 +1256,20 @@ onUnmounted(() => {
           <button class="preview-remove" title="移除文件" aria-label="移除文件" @click="clearSource">×</button>
           <div class="preview-head">
             <span class="file-name">{{ nasName }}</span>
-            <span class="file-sub">来自 NAS · 已授权<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="canSelectPages"> · 已选 {{ selectedPages.length }} 页<template v-if="isNasPdf && layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
+            <span class="file-sub">来自 NAS · 已授权<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="canSelectPages"> · 已选 {{ selectedPages.length }} 页<template v-if="!isNasImage && layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
           </div>
-          <div v-if="form.duplex !== 'one-sided' && previewView === 'sheet' && isNasPdf && previewSheets.length" class="duplex-switch">
+          <div v-if="pdfPasswordPrompt !== 'none'" class="pdf-password-box">
+            <div class="pdf-password-title">该 PDF 已加密，需要密码才能预览和打印</div>
+            <p class="pdf-password-desc">
+              {{ pdfPasswordPrompt === 'incorrect' ? '密码不正确，请重新输入打开密码（密码仅用于本次临时解密，不会保存到服务器）。' : '请输入打开密码（密码仅用于本次临时解密，不会保存到服务器）。' }}
+            </p>
+            <form class="pdf-password-form" @submit.prevent="submitPdfPassword">
+              <input v-model="pdfPasswordInput" type="password" class="input" placeholder="输入 PDF 打开密码" autocomplete="off" />
+              <button class="btn btn-primary btn-sm" type="submit">解锁预览</button>
+            </form>
+          </div>
+          <template v-else>
+          <div v-if="form.duplex !== 'one-sided' && previewView === 'sheet' && !isNasImage && previewSheets.length" class="duplex-switch">
             <button type="button" :class="{ active: duplexSide === 'all' }" @click="duplexSide = 'all'">全部</button>
             <button type="button" :class="{ active: duplexSide === 'front' }" @click="duplexSide = 'front'">正面</button>
             <button type="button" :class="{ active: duplexSide === 'back' }" @click="duplexSide = 'back'">背面</button>
@@ -1211,7 +1289,7 @@ onUnmounted(() => {
               @scroll="readerState.scrollTop = $event"
             />
           </div>
-          <div v-else-if="isNasPdf" class="pdf-page-grid">
+          <div v-else-if="!isNasImage" class="pdf-page-grid">
             <div v-if="!previewLoading && previewSheets.length && !visiblePreviewSheets.length" class="duplex-empty">
               当前打印内容仅 {{ previewSheets.length }} 面，没有背面内容
             </div>
@@ -1239,18 +1317,34 @@ onUnmounted(() => {
               <template v-else>{{ previewProgress.stage || '正在生成版面预览…' }}</template>
             </div>
           </div>
-          <div v-else class="print-paper" :style="{ aspectRatio: previewAspect }">
-            <img v-if="previewUrl" :src="previewUrl" alt="打印效果预览" class="preview-image print-preview-image" :style="{ filter: previewFilter }" />
-            <img v-else-if="isNasImage" :src="nasPreviewUrl" alt="文件预览" class="preview-image" :style="{ filter: previewFilter, objectFit: previewObjectFit }" />
-            <div v-else class="file-card" style="width: 100%; margin-top: 14px">
-              <div class="file-thumb"><span>NAS</span></div>
-              <div class="file-meta">
-                <div class="file-name">{{ nasName }}</div>
-                <div class="file-sub">{{ nasPath }}</div>
-              </div>
+          <div v-else-if="isNasImage && longImageMode">
+            <div class="long-banner">
+              <span>已开启长图分页切割（共 {{ longImageCuts.length + 1 }} 页）</span>
+              <button type="button" class="btn btn-ghost btn-sm" @click="toggleLongImageMode(false)">切回单页原图</button>
             </div>
-            <div v-if="previewLoading" class="preview-loading">正在生成打印预览…</div>
+            <LongImageSplitter
+              :src="nasPreviewUrl"
+              :paper-width-mm="paperPhysicalSize.width"
+              :paper-height-mm="paperPhysicalSize.height"
+              :grayscale="form.color_mode === 'monochrome'"
+              v-model:cuts="longImageCuts"
+              v-model:margin-mm="longImageMarginMm"
+              @meta="imageDims = $event"
+            />
           </div>
+          <div v-else>
+            <div v-if="isNasImage" class="long-banner" :class="{ 'is-highlight': isTallImage }">
+              <span v-if="isTallImage">检测到长图（{{ imageDims?.width }} × {{ imageDims?.height }}），建议切片分页以免文字过小</span>
+              <span v-else>单页图片预览</span>
+              <button type="button" class="btn btn-sm" :class="isTallImage ? 'btn-primary' : 'btn-ghost'" @click="toggleLongImageMode(true)">
+                长图分页切割
+              </button>
+            </div>
+            <div class="print-paper" :style="{ aspectRatio: previewAspect }">
+              <img :src="nasPreviewUrl" alt="文件预览" class="preview-image" :style="{ filter: previewFilter, objectFit: previewObjectFit }" @load="onPreviewImageLoad" />
+            </div>
+          </div>
+          </template>
           <div class="print-preview-meta">{{ previewLabel }}</div>
           <p v-if="previewError" class="preview-error">{{ previewError }}</p>
         </div>
@@ -1259,9 +1353,20 @@ onUnmounted(() => {
           <button class="preview-remove" title="移除文件" aria-label="移除文件" @click="setFile(null)">×</button>
           <div class="preview-head">
             <span class="file-name">{{ file.name }}</span>
-            <span class="file-sub">{{ formatSize(file.size) }}<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="canSelectPages"> · 已选 {{ selectedPages.length }} 页<template v-if="isPdf && layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
+            <span class="file-sub">{{ formatSize(file.size) }}<template v-if="pageCount"> · 原文档 {{ pageCount }} 页</template><template v-if="canSelectPages"> · 已选 {{ selectedPages.length }} 页<template v-if="!isImage && layout.pages_per_sheet > 1"> · 每张 {{ layout.pages_per_sheet }} 页 → 预计 {{ previewSheets.length }} 张纸</template></template></span>
           </div>
-          <div v-if="form.duplex !== 'one-sided' && previewView === 'sheet' && isPdf && previewSheets.length" class="duplex-switch">
+          <div v-if="pdfPasswordPrompt !== 'none'" class="pdf-password-box">
+            <div class="pdf-password-title">该 PDF 已加密，需要密码才能预览和打印</div>
+            <p class="pdf-password-desc">
+              {{ pdfPasswordPrompt === 'incorrect' ? '密码不正确，请重新输入打开密码（密码仅用于本次临时解密，不会保存到服务器）。' : '请输入打开密码（密码仅用于本次临时解密，不会保存到服务器）。' }}
+            </p>
+            <form class="pdf-password-form" @submit.prevent="submitPdfPassword">
+              <input v-model="pdfPasswordInput" type="password" class="input" placeholder="输入 PDF 打开密码" autocomplete="off" />
+              <button class="btn btn-primary btn-sm" type="submit">解锁预览</button>
+            </form>
+          </div>
+          <template v-else>
+          <div v-if="form.duplex !== 'one-sided' && previewView === 'sheet' && !isImage && previewSheets.length" class="duplex-switch">
             <button type="button" :class="{ active: duplexSide === 'all' }" @click="duplexSide = 'all'">全部</button>
             <button type="button" :class="{ active: duplexSide === 'front' }" @click="duplexSide = 'front'">正面</button>
             <button type="button" :class="{ active: duplexSide === 'back' }" @click="duplexSide = 'back'">背面</button>
@@ -1281,7 +1386,7 @@ onUnmounted(() => {
               @scroll="readerState.scrollTop = $event"
             />
           </div>
-          <div v-else-if="isPdf" class="pdf-page-grid">
+          <div v-else-if="!isImage" class="pdf-page-grid">
             <div v-if="!previewLoading && previewSheets.length && !visiblePreviewSheets.length" class="duplex-empty">
               当前打印内容仅 {{ previewSheets.length }} 面，没有背面内容
             </div>
@@ -1309,18 +1414,34 @@ onUnmounted(() => {
               <template v-else>{{ previewProgress.stage || '正在生成版面预览…' }}</template>
             </div>
           </div>
-          <div v-else class="print-paper" :style="{ aspectRatio: previewAspect }">
-            <img v-if="previewUrl" :src="previewUrl" alt="打印效果预览" class="preview-image print-preview-image" :style="{ filter: previewFilter }" />
-            <img v-else-if="isImage" :src="fileUrl" alt="文件预览" class="preview-image" :style="{ filter: previewFilter, objectFit: previewObjectFit }" />
-            <div v-else class="file-card" style="width: 100%; margin-top: 14px">
-              <div class="file-thumb"><span>{{ isPdf ? 'PDF' : 'DOC' }}</span></div>
-              <div class="file-meta">
-                <div class="file-name">{{ file.name }}</div>
-                <div class="file-sub">{{ formatSize(file.size) }}</div>
-              </div>
+          <div v-else-if="isImage && longImageMode">
+            <div class="long-banner">
+              <span>已开启长图分页切割（共 {{ longImageCuts.length + 1 }} 页）</span>
+              <button type="button" class="btn btn-ghost btn-sm" @click="toggleLongImageMode(false)">切回单页原图</button>
             </div>
-            <div v-if="previewLoading" class="preview-loading">正在生成打印预览…</div>
+            <LongImageSplitter
+              :src="fileUrl"
+              :paper-width-mm="paperPhysicalSize.width"
+              :paper-height-mm="paperPhysicalSize.height"
+              :grayscale="form.color_mode === 'monochrome'"
+              v-model:cuts="longImageCuts"
+              v-model:margin-mm="longImageMarginMm"
+              @meta="imageDims = $event"
+            />
           </div>
+          <div v-else>
+            <div v-if="isImage" class="long-banner" :class="{ 'is-highlight': isTallImage }">
+              <span v-if="isTallImage">检测到长图（{{ imageDims?.width }} × {{ imageDims?.height }}），建议切片分页以免文字过小</span>
+              <span v-else>单页图片预览</span>
+              <button type="button" class="btn btn-sm" :class="isTallImage ? 'btn-primary' : 'btn-ghost'" @click="toggleLongImageMode(true)">
+                长图分页切割
+              </button>
+            </div>
+            <div class="print-paper" :style="{ aspectRatio: previewAspect }">
+              <img :src="fileUrl" alt="文件预览" class="preview-image" :style="{ filter: previewFilter, objectFit: previewObjectFit }" @load="onPreviewImageLoad" />
+            </div>
+          </div>
+          </template>
           <div class="print-preview-meta">{{ previewLabel }}</div>
           <p v-if="previewError" class="preview-error">{{ previewError }}</p>
         </div>
@@ -1342,6 +1463,15 @@ onUnmounted(() => {
                 {{ p.name }}{{ p.is_default ? '（默认）' : '' }}
               </option>
             </select>
+          </div>
+          <div v-if="isExcel" class="field full">
+            <label class="excel-fit-toggle">
+              <input v-model="excelFitWidth" type="checkbox" />
+              <span>
+                <strong>表格所有列缩放到一页宽</strong>
+                <small>横向自动适配纸宽，纵向按行数自然分页，避免末列被切到下一页</small>
+              </span>
+            </label>
           </div>
           <div v-if="showPageRange" class="field">
             <label>页码范围<span v-if="pageCount" class="field-hint"> 共 {{ pageCount }} 页</span></label>
