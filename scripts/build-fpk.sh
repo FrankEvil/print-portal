@@ -8,7 +8,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${VERSION:-}"
-PLATFORM="${PLATFORM:-x86}"
+PLATFORM="${PLATFORM:-all}"
 
 if [ -z "$VERSION" ]; then
   VERSION="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' \

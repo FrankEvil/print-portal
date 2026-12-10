@@ -21,7 +21,7 @@ load_fnos_direct_env
 # Use the real upgrade hooks on a new private pkgvar; no container is touched.
 (
     . "$package/cmd/service-setup"
-    export TRIM_PKGVAR="$tmpdir/upgrade-pkgvar"
+    export TRIM_PKGVAR="$tmpdir/upgrade-pkgvar" PRINT_PORTAL_SKIP_PREPULL=1
     service_preupgrade
     service_postupgrade
     [[ -d $TRIM_PKGVAR/direct-access && ! -e $TRIM_PKGVAR/direct-access/enabled ]]
@@ -122,8 +122,8 @@ staged="$tmpdir/package-fixture"
 mkdir -p "$staged/scripts" "$staged/deployments/fnos-app/print-portal"
 cp "$root/scripts/build-fpk.sh" "$staged/scripts/"
 cp -R "$package" "$staged/deployments/fnos-app/print-portal/"
-VERSION=0.0.0-fixture PLATFORM=x86 bash "$staged/scripts/build-fpk.sh" >/dev/null
-python3 - "$staged/dist/print-portal_0.0.0-fixture_x86.fpk" <<'PYCODE'
+VERSION=0.0.0-fixture bash "$staged/scripts/build-fpk.sh" >/dev/null
+python3 - "$staged/dist/print-portal_0.0.0-fixture_all.fpk" <<'PYCODE'
 import hashlib, io, json, sys, tarfile
 with tarfile.open(sys.argv[1]) as fpk:
     for key in ['config_init', 'config_callback', 'service-setup']:
@@ -134,6 +134,7 @@ with tarfile.open(sys.argv[1]) as fpk:
     manifest = fpk.extractfile('manifest').read().decode()
     assert hashlib.md5(payload).hexdigest() in manifest
     assert '0.0.0-fixture' in manifest
+    assert 'platform        = all' in manifest
     assert not any(p.name.endswith('admin-token') for p in fpk)
 with tarfile.open(fileobj=io.BytesIO(payload)) as app:
     packed = app.extractfile('docker/docker-compose.yaml').read().decode()

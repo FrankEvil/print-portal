@@ -1,5 +1,6 @@
-# Prebuilt Linux amd64 image for fnOS: avoids downloading Go/Node build images.
+# Prebuilt Linux amd64/arm64 image for fnOS: avoids downloading Go/Node build images.
 FROM debian:bookworm-slim
+ARG TARGETARCH
 ARG APT_MIRROR=mirrors.ustc.edu.cn
 ENV DEBIAN_FRONTEND=noninteractive
 ENV TZ=Asia/Shanghai
@@ -31,7 +32,7 @@ RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /opt/print-portal/web /app/data /etc/cups /var/spool/cups /var/log/cups
-COPY printd-linux-amd64 /usr/local/bin/printd
+COPY printd-linux-${TARGETARCH} /usr/local/bin/printd
 COPY web/dist/ /opt/print-portal/web/
 COPY deployments/fnos-direct-env.sh /usr/local/lib/print-portal/fnos-direct-env.sh
 COPY deployments/entrypoint.sh /entrypoint.sh

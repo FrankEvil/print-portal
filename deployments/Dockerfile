@@ -4,7 +4,7 @@
 # 包含：Vue 静态资源 + Go 服务 + CUPS + 打印驱动 + 文档转换工具
 # -----------------------------------------------------------------------------
 
-FROM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /src/web
 COPY web/package.json web/pnpm-lock.yaml* ./
 RUN corepack enable \
@@ -13,13 +13,15 @@ RUN corepack enable \
 COPY web/ ./
 RUN pnpm build
 
-FROM golang:1.23-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.23-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/printd ./cmd/printd
+ARG TARGETOS
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} go build -trimpath -ldflags="-s -w" -o /out/printd ./cmd/printd
 
 FROM debian:bookworm-slim
 ARG APT_MIRROR=mirrors.ustc.edu.cn

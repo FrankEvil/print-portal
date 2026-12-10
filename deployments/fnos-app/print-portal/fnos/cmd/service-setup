@@ -20,11 +20,15 @@ read_pkg_version() {
 }
 
 # 多镜像源自动探活预拉取并 tag 为 docker-compose.yaml 中的标准镜像名，
-# 避免单个第三方镜像源 502 或大陆直连 ghcr.io 缓慢导致初始化失败。
+# 避免单个第三方镜像源 502、偶发 TLS 超时或大陆直连 ghcr.io 缓慢导致初始化失败。
 prepull_image() {
+    [ "${PRINT_PORTAL_SKIP_PREPULL:-0}" = "1" ] && return 0
     command -v docker >/dev/null 2>&1 || return 0
+    # fnOS 非 root 应用生命周期脚本以应用用户运行，无权连接 docker.sock；
+    # 此时直接交给飞牛 docker-project（root）拉取，避免无效探测耗时。
+    docker info >/dev/null 2>&1 || return 0
 
-    local version target_image candidate reg
+    local version target_image candidate reg attempt
     version="$(read_pkg_version)"
     [ -n "$version" ] || return 0
 
@@ -35,28 +39,37 @@ prepull_image() {
     fi
 
     if [ -n "${PRINT_PORTAL_IMAGE:-}" ]; then
-        echo "Pulling custom image: ${target_image}"
-        run_with_timeout 1200 docker pull -q "$target_image" || true
+        for attempt in 1 2; do
+            echo "Pulling custom image (attempt ${attempt}/2): ${target_image}"
+            if run_with_timeout 1200 docker pull -q "$target_image"; then
+                return 0
+            fi
+            sleep 2
+        done
         return 0
     fi
 
     for reg in registry.cn-hangzhou.aliyuncs.com ghcr.nju.edu.cn ghcr.1ms.run ghcr.io; do
         candidate="${reg}/frankevil/print-portal:${version}"
-        echo "Probing registry: ${candidate}"
-        if ! run_with_timeout 10 docker manifest inspect "$candidate" >/dev/null 2>&1; then
-            echo "Registry unavailable: ${reg}"
-            continue
-        fi
-        echo "Pulling image from ${reg}: ${candidate}"
-        if run_with_timeout 1200 docker pull -q "$candidate"; then
-            if [ "$candidate" != "$target_image" ]; then
-                docker tag "$candidate" "$target_image"
-                docker rmi "$candidate" >/dev/null 2>&1 || true
+        for attempt in 1 2; do
+            echo "Probing registry (attempt ${attempt}/2): ${candidate}"
+            if ! run_with_timeout 15 docker manifest inspect "$candidate" >/dev/null 2>&1; then
+                echo "Registry unavailable: ${reg} (attempt ${attempt}/2)"
+                [ "$attempt" -lt 2 ] && sleep 2
+                continue
             fi
-            echo "Image ready locally: ${target_image}"
-            return 0
-        fi
-        echo "Pull failed from ${reg}, trying next registry"
+            echo "Pulling image from ${reg} (attempt ${attempt}/2): ${candidate}"
+            if run_with_timeout 1200 docker pull -q "$candidate"; then
+                if [ "$candidate" != "$target_image" ]; then
+                    docker tag "$candidate" "$target_image"
+                    docker rmi "$candidate" >/dev/null 2>&1 || true
+                fi
+                echo "Image ready locally: ${target_image}"
+                return 0
+            fi
+            echo "Pull failed from ${reg} (attempt ${attempt}/2)"
+            [ "$attempt" -lt 2 ] && sleep 2
+        done
     done
 
     echo "All mirror pre-pull attempts failed; falling back to docker-project pull"
@@ -67,6 +80,7 @@ prepull_image() {
 # 仅在目标镜像已就绪时执行，确保拉镜像失败时不中断现有服务且数据卷完全保留在 TRIM_PKGVAR。
 cleanup_unmanaged_container() {
     command -v docker >/dev/null 2>&1 || return 0
+    docker info >/dev/null 2>&1 || return 0
     docker container inspect print-portal >/dev/null 2>&1 || return 0
 
     local version target_image proj
@@ -93,6 +107,8 @@ direct_prepare_private() {
 
 service_preupgrade() {
     direct_prepare_private
+    prepull_image
+    cleanup_unmanaged_container
 }
 
 service_preinst() {
