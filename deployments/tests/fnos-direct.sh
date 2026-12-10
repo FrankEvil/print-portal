@@ -37,7 +37,7 @@ assert items['wizard_direct_token']['type'] == 'password' and 'initValue' not in
 assert [o['value'] for o in items['wizard_direct_action']['options']] == ['keep','enable','disable']
 json.loads((pkg/'wizard/install').read_text())
 compose = (pkg/'docker/docker-compose.yaml').read_text()
-for val in ('${TRIM_PKGVAR:?}/direct-access:/run/print-portal-direct:ro', 'PRINT_PORTAL_DIRECT_CONFIG_DIR=/run/print-portal-direct', 'PRINTD_ADDR=127.0.0.1:8088','PRINTD_SOCKET=/run/print-portal/app.sock','PRINT_PORTAL_IPP_ADDR=0.0.0.0:8631'):
+for val in ('${TRIM_PKGVAR:?}/direct-access:/run/print-portal-direct:ro', 'PRINT_PORTAL_DIRECT_CONFIG_DIR=/run/print-portal-direct', 'PRINTD_ADDR=0.0.0.0:8088','PRINTD_SOCKET=/run/print-portal/app.sock','PRINT_PORTAL_IPP_ADDR=0.0.0.0:8631'):
     assert val in compose
 for path in ('Dockerfile','Dockerfile.fnos','Dockerfile.local'):
     assert 'COPY deployments/fnos-direct-env.sh /usr/local/lib/print-portal/fnos-direct-env.sh' in (root/'deployments'/path).read_text()
@@ -58,9 +58,10 @@ wizard_direct_public_url='https://print.example.test'
 if direct_write_wizard "$PRINT_PORTAL_DIRECT_CONFIG_DIR" 2>"$tmpdir/err"; then exit 1; fi
 [[ ! -e $ADMIN_TOKEN_FILE ]]
 wizard_direct_token=$fixture
-for bad_url in 'http://print.example.test' 'https://print.example.test:99999' 'https://user@print.example.test' 'https://print.example.test/path'; do
+for bad_url in 'ftp://print.example.test' 'https://print.example.test:99999' 'https://user@print.example.test' 'https://print.example.test/path'; do
     if wizard_direct_public_url="$bad_url" direct_validate_wizard 2>"$tmpdir/err"; then exit 1; fi
 done
+wizard_direct_public_url='http://192.168.2.30:8088/' direct_validate_wizard
 wizard_direct_public_url='https://print.example.test:9443/'
 direct_write_wizard "$PRINT_PORTAL_DIRECT_CONFIG_DIR"
 load_fnos_direct_env

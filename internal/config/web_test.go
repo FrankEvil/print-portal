@@ -15,14 +15,16 @@ func TestFnOSDirectConfiguration(t *testing.T) {
 	}{
 		{"default", "", "", "", "", false, false},
 		{"valid", "true", key, "https://print.example.test", "", true, false},
+		{"valid http origin", "true", key, "http://192.168.2.30:8088", "", true, false},
+		{"valid wide bind", "true", key, "", "0.0.0.0:8088", true, false},
 		{"closed", "false", "", "", "", false, false},
 		{"wrong flag", "yes", key, "", "", false, true},
 		{"no secret", "true", "", "", "", false, true},
 		{"short secret", "true", "small", "", "", false, true},
-		{"url not https", "true", key, "http://example.test", "", false, true},
+		{"url bad scheme", "true", key, "ftp://example.test", "", false, true},
 		{"url not origin", "true", key, "https://example.test/extra", "", false, true},
 		{"url has user", "true", key, "https://alice@example.test", "", false, true},
-		{"explicit wide bind", "true", key, "", "0.0.0.0:8088", false, true},
+		{"invalid addr", "true", key, "", "not-a-host-port", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("PRINT_PORTAL_AUTH_MODE", "fnos")

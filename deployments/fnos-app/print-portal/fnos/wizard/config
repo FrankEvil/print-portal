@@ -2,10 +2,10 @@
   {
     "stepTitle": "普通浏览器入口",
     "items": [
-      {"type":"tips","helpText":"应用中心仍使用飞牛账号。普通入口默认关闭；仅供同一可信管理域的管理员使用，能访问共享任务和留存文件，但不能直接选择 NAS 路径。启用后由 NAS 本机 HTTPS 反代转发至 127.0.0.1:8088。保存后请等任务结束，从应用中心重启以生效。"},
+      {"type":"tips","helpText":"应用中心仍使用飞牛账号。普通入口默认关闭；仅供同一可信管理域的管理员使用，能访问共享任务和留存文件，但不能直接选择 NAS 路径。启用后可直接通过局域网 http://<NAS_IP>:8088/ 或反向代理访问。保存后请等任务结束，从应用中心重启以生效。"},
       {"type":"select","field":"wizard_direct_action","label":"本次操作","initValue":"keep","options":[{"label":"保留现状","value":"keep"},{"label":"启用 / 调整分享地址 / 轮换 Token","value":"enable"},{"label":"关闭普通入口","value":"disable"}]},
       {"type":"password","field":"wizard_direct_token","label":"管理员 Token（选启用或调整地址时均需重填，32–128 位随机字母、数字、- 或 _）"},
-      {"type":"text","field":"wizard_direct_public_url","label":"可选分享地址（HTTPS 根地址；启用时留空不展示）"}
+      {"type":"text","field":"wizard_direct_public_url","label":"可选分享地址（HTTP/HTTPS 根地址；留空时自动展示局域网 8088 地址）"}
     ]
   }
 ]

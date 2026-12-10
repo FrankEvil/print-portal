@@ -29,11 +29,11 @@ direct_validate_wizard() {
             echo "请用密码管理器生成 32–128 位随机 Token，只含字母、数字、下划线或连字符。" >&2
             return 1
         fi
-        # The optional public address is display-only. Allow an HTTPS origin
-        # with an optional port, never credentials, a nested path, or a query.
+        # The optional public address is display-only. Allow an HTTP or HTTPS
+        # origin with an optional port, never credentials, a nested path, or a query.
         if [[ -n "$url" ]]; then
-            if ! [[ "$url" =~ ^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:([0-9]{1,5}))?/?$ ]]; then
-                echo "分享地址须为 HTTPS 根地址，不能含身份信息、子路径、查询参数或锚点。" >&2
+            if ! [[ "$url" =~ ^https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:([0-9]{1,5}))?/?$ ]]; then
+                echo "分享地址须为 HTTP 或 HTTPS 根地址，不能含身份信息、子路径、查询参数或锚点。" >&2
                 return 1
             fi
             if [[ -n "${BASH_REMATCH[3]:-}" ]] && (( 10#${BASH_REMATCH[3]} < 1 || 10#${BASH_REMATCH[3]} > 65535 )); then

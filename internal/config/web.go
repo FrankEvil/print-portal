@@ -103,14 +103,13 @@ func (c Config) DirectStatus() (bool, string) {
 	if len(c.AdminToken) < 32 || strings.TrimSpace(c.AdminToken) != c.AdminToken || strings.IndexFunc(c.AdminToken, unicode.IsControl) >= 0 {
 		return false, "direct entry requires a strong ADMIN_TOKEN (at least 32 bytes)"
 	}
-	host, _, err := net.SplitHostPort(c.Addr)
-	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
-		return false, "fnos direct entry requires a loopback PRINTD_ADDR"
+	if _, _, err := net.SplitHostPort(c.Addr); err != nil {
+		return false, "fnos direct entry requires a valid PRINTD_ADDR"
 	}
 	if c.DirectPublicURL != "" {
 		u, err := url.Parse(c.DirectPublicURL)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(c.DirectPublicURL, "#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
-			return false, "PRINT_PORTAL_DIRECT_PUBLIC_URL must be an HTTPS origin"
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(c.DirectPublicURL, "#") || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
+			return false, "PRINT_PORTAL_DIRECT_PUBLIC_URL must be an HTTP or HTTPS origin"
 		}
 	}
 	return true, ""

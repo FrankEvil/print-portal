@@ -75,8 +75,12 @@ func (s *Server) handleSharing(w http.ResponseWriter, r *http.Request) {
 	webURL := fmt.Sprintf("http://%s/", net.JoinHostPort(host, webPort))
 	if s.cfg.AuthMode == "fnos" {
 		webURL = ""
-		if active, _ := s.cfg.DirectStatus(); active && s.cfg.DirectPublicURL != "" {
-			webURL = strings.TrimRight(s.cfg.DirectPublicURL, "/") + "/"
+		if active, _ := s.cfg.DirectStatus(); active {
+			if s.cfg.DirectPublicURL != "" {
+				webURL = strings.TrimRight(s.cfg.DirectPublicURL, "/") + "/"
+			} else {
+				webURL = fmt.Sprintf("http://%s/", net.JoinHostPort(host, webPort))
+			}
 		}
 	}
 	out := make([]sharingPrinter, 0, len(printers))
