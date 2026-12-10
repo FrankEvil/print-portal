@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.3
+
+- 新增 ARM64（`linux/arm64`）完整支持：Docker 镜像改为 `linux/amd64` + `linux/arm64` 双架构多平台索引，Dockerfile 前端与 Go 阶段改用原生跨平台编译。
+- fnOS 应用包改为通用单包 `platform = all`（`print-portal_0.7.3_all.fpk`），一份安装包同时兼容 x86 与 ARM64 设备。
+- 修复 `service-setup` 在非 root 应用用户无权访问 `docker.sock` 时升级空转约 1 分钟的问题，并补齐升级阶段预拉取与重试机制。
+
 ## 0.7.2
 
 - 修复 fnOS「运行设置」保存报「执行配置回调脚本失败」：兼容未设置 `TRIM_TEMP_LOGFILE` 与软链 `TRIM_PKGVAR`，并支持常见密码符号（`# ^ @ ! $` 等可见 ASCII 字符）。
