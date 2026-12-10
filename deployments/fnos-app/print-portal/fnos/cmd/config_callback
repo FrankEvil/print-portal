@@ -2,8 +2,8 @@
 set -eu
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 . "$(dirname "$0")/direct-settings"
-case "${TRIM_PKGVAR:-}" in
-    /vol*/*|/usr/local/apps/@appdata/*) ;;
-    *) echo "无效的应用私有数据目录。" >"${TRIM_TEMP_LOGFILE:?}"; exit 1 ;;
-esac
-direct_write_wizard "$TRIM_PKGVAR/direct-access" 2>"${TRIM_TEMP_LOGFILE:?}"
+if ! pkgvar="$(direct_resolve_pkgvar)"; then
+    direct_report_error "无效的应用私有数据目录。"
+    exit 1
+fi
+direct_write_wizard "$pkgvar/direct-access"

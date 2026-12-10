@@ -100,8 +100,8 @@ func (c Config) DirectStatus() (bool, string) {
 	if c.secretError != "" {
 		return false, c.secretError
 	}
-	if len(c.AdminToken) < 32 || strings.TrimSpace(c.AdminToken) != c.AdminToken || strings.IndexFunc(c.AdminToken, unicode.IsControl) >= 0 {
-		return false, "direct entry requires a strong ADMIN_TOKEN (at least 32 bytes)"
+	if len(c.AdminToken) < 6 || strings.TrimSpace(c.AdminToken) != c.AdminToken || strings.IndexFunc(c.AdminToken, unicode.IsControl) >= 0 {
+		return false, "direct entry requires an ADMIN_TOKEN of at least 6 bytes"
 	}
 	if _, _, err := net.SplitHostPort(c.Addr); err != nil {
 		return false, "fnos direct entry requires a valid PRINTD_ADDR"

@@ -3,6 +3,14 @@
 # never echo secrets, load user files as shell code, or use secret CLI arguments.
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+direct_report_error() {
+    local msg="$1"
+    if [[ -n "${TRIM_TEMP_LOGFILE:-}" ]]; then
+        printf '%s\n' "$msg" > "$TRIM_TEMP_LOGFILE" 2>/dev/null || true
+    fi
+    printf '%s\n' "$msg" >&2
+}
+
 direct_sync_owner() {
     local target="$1"
     if [[ "$(id -u)" -eq 0 && -n "${TRIM_USERNAME:-}" && -n "${TRIM_GROUPNAME:-}" && ! -L "$target" ]]; then
@@ -10,10 +18,23 @@ direct_sync_owner() {
     fi
 }
 
+direct_resolve_pkgvar() {
+    local raw="${TRIM_PKGVAR:-}" real=""
+    [[ -n "$raw" ]] || return 1
+    real="$(readlink -f -- "$raw" 2>/dev/null || printf '%s' "$raw")"
+    case "$real" in
+        /vol*/*|/usr/local/apps/@appdata/*)
+            printf '%s\n' "$real"
+            return 0
+            ;;
+        *) return 1 ;;
+    esac
+}
+
 direct_init_directory() {
     local dir="$1"
     if [[ -L "$dir" ]]; then
-        echo "直连配置目录不能是符号链接。" >&2
+        direct_report_error "直连配置目录不能是符号链接。"
         return 1
     fi
     (umask 077; mkdir -p -- "$dir" && chmod 0700 "$dir")
@@ -25,23 +46,26 @@ direct_validate_wizard() {
     case "$action" in
     keep|disable) return 0 ;;
     enable)
-        if ! [[ "$token" =~ ^[A-Za-z0-9_-]{32,128}$ ]]; then
-            echo "请用密码管理器生成 32–128 位随机 Token，只含字母、数字、下划线或连字符。" >&2
+        # 允许 6–128 位可见非空白 ASCII 字符（兼容常见口令与密码管理器符号），不含空格与控制字符。
+        if ! [[ "$token" =~ ^[!-~]{6,128}$ ]]; then
+            direct_report_error "请输入 6–128 位管理员 Token（可见 ASCII 字符，不含空格）。"
             return 1
         fi
         # The optional public address is display-only. Allow an HTTP or HTTPS
         # origin with an optional port, never credentials, a nested path, or a query.
         if [[ -n "$url" ]]; then
             if ! [[ "$url" =~ ^https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:([0-9]{1,5}))?/?$ ]]; then
-                echo "分享地址须为 HTTP 或 HTTPS 根地址，不能含身份信息、子路径、查询参数或锚点。" >&2
+                direct_report_error "分享地址须为 HTTP 或 HTTPS 根地址，不能含身份信息、子路径、查询参数或锚点。"
                 return 1
             fi
             if [[ -n "${BASH_REMATCH[3]:-}" ]] && (( 10#${BASH_REMATCH[3]} < 1 || 10#${BASH_REMATCH[3]} > 65535 )); then
-                echo "分享地址中的端口无效。" >&2
+                direct_report_error "分享地址中的端口无效。"
                 return 1
             fi
         fi ;;
-    *) echo "无效的直连配置操作。" >&2; return 1 ;;
+    *)
+        direct_report_error "无效的直连配置操作。"
+        return 1 ;;
     esac
 }
 
@@ -59,7 +83,7 @@ direct_write_wizard() (
     [[ "$action" != enable ]] || names+=(admin-token public-url)
     for name in "${names[@]}"; do
         if [[ -L "$dir/$name" || ( -e "$dir/$name" && ! -f "$dir/$name" ) ]]; then
-            echo "应用私有配置中有非普通文件，未更改设置。" >&2
+            direct_report_error "应用私有配置中有非普通文件，未更改设置。"
             exit 1
         fi
     done
@@ -70,7 +94,7 @@ direct_write_wizard() (
     if [[ "$action" == disable ]]; then
         mv -f -- "$tmp/enabled" "$dir/enabled" || exit 1
         direct_sync_owner "$dir/enabled"
-        return
+        exit 0
     fi
     printf '%s\n' "$token" > "$tmp/admin-token" || exit 1
     printf '%s\n' "$url" > "$tmp/public-url" || exit 1

@@ -15,6 +15,7 @@ func TestFnOSDirectConfiguration(t *testing.T) {
 	}{
 		{"default", "", "", "", "", false, false},
 		{"valid", "true", key, "https://print.example.test", "", true, false},
+		{"valid 6-char secret", "true", "aB3#9x", "", "", true, false},
 		{"valid http origin", "true", key, "http://192.168.2.30:8088", "", true, false},
 		{"valid wide bind", "true", key, "", "0.0.0.0:8088", true, false},
 		{"closed", "false", "", "", "", false, false},

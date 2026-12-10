@@ -10,6 +10,8 @@ trap 'rm -rf -- "$tmpdir"' EXIT
 export PRINT_PORTAL_AUTH_MODE=fnos PRINT_PORTAL_DIRECT_CONFIG_DIR="$tmpdir/private"
 fixture=synthetic-print-portal-test-token-0000000001
 fixture2=synthetic-print-portal-test-token-0000000002
+fixture_short_ok='Ab3#9x'
+fixture_sym='SynTh3t1c#Token^2026@Print!Portal$99'
 
 # Missing mount, fresh install, or repeated upgrades must not create a key
 # or opt in. An inherited environment variable cannot open the packaged FPK.
@@ -43,13 +45,25 @@ for path in ('Dockerfile','Dockerfile.fnos','Dockerfile.local'):
     assert 'COPY deployments/fnos-direct-env.sh /usr/local/lib/print-portal/fnos-direct-env.sh' in (root/'deployments'/path).read_text()
 PY
 # Exercise the package validation entry point without a real host path,
-# including an empty PATH matching fnOS's curated lifecycle environment.
-env -i PATH="" wizard_direct_action=enable wizard_direct_token=short TRIM_TEMP_LOGFILE="$tmpdir/wizard-msg" /bin/bash "$package/cmd/config_init" && exit 1
+# including an empty PATH matching fnOS's curated lifecycle environment,
+# unset TRIM_TEMP_LOGFILE, and password-manager symbol tokens.
+env -i PATH="" wizard_direct_action=enable wizard_direct_token=short TRIM_TEMP_LOGFILE="$tmpdir/wizard-msg" /bin/bash "$package/cmd/config_init" 2>/dev/null && exit 1
 [[ -s $tmpdir/wizard-msg ]]
+env -i PATH="" wizard_direct_action=enable wizard_direct_token=short /bin/bash "$package/cmd/config_init" 2>"$tmpdir/no-logfile-err" && exit 1
+[[ -s $tmpdir/no-logfile-err ]]
+: > "$tmpdir/wizard-msg"
 env -i PATH="" wizard_direct_action=enable wizard_direct_token="$fixture" TRIM_TEMP_LOGFILE="$tmpdir/wizard-msg" /bin/bash "$package/cmd/config_init"
 [[ ! -s $tmpdir/wizard-msg ]]
-if env -i PATH="" TRIM_PKGVAR= TRIM_TEMP_LOGFILE="$tmpdir/wizard-msg" /bin/bash "$package/cmd/config_callback"; then exit 1; fi
+env -i PATH="" wizard_direct_action=enable wizard_direct_token="$fixture_sym" /bin/bash "$package/cmd/config_init"
+env -i PATH="" wizard_direct_action=enable wizard_direct_token="$fixture_short_ok" /bin/bash "$package/cmd/config_init"
+env -i PATH="" wizard_direct_action=enable wizard_direct_token="has space ${fixture}" /bin/bash "$package/cmd/config_init" 2>/dev/null && exit 1
+if env -i PATH="" TRIM_PKGVAR= TRIM_TEMP_LOGFILE="$tmpdir/wizard-msg" /bin/bash "$package/cmd/config_callback" 2>/dev/null; then exit 1; fi
 [[ -s $tmpdir/wizard-msg ]]
+if env -i PATH="" TRIM_PKGVAR= /bin/bash "$package/cmd/config_callback" 2>"$tmpdir/no-logfile-cb-err"; then exit 1; fi
+[[ -s $tmpdir/no-logfile-cb-err ]]
+[[ "$(TRIM_PKGVAR=/vol1/@appdata/print-portal direct_resolve_pkgvar)" == "/vol1/@appdata/print-portal" ]]
+[[ "$(TRIM_PKGVAR=/usr/local/apps/@appdata/print-portal direct_resolve_pkgvar)" == "/usr/local/apps/@appdata/print-portal" ]]
+if TRIM_PKGVAR=/tmp/untrusted-pkgvar direct_resolve_pkgvar >/dev/null; then exit 1; fi
 
 # An invalid reconfiguration is rejected before mutating the old selection.
 wizard_direct_action=enable
@@ -83,6 +97,9 @@ load_fnos_direct_env
 wizard_direct_token="$fixture2" wizard_direct_public_url='' direct_write_wizard "$PRINT_PORTAL_DIRECT_CONFIG_DIR"
 load_fnos_direct_env
 [[ $PRINT_PORTAL_DIRECT_ENABLED == true && -z $PRINT_PORTAL_DIRECT_PUBLIC_URL && $(cat "$ADMIN_TOKEN_FILE") == "$fixture2" ]]
+wizard_direct_token="$fixture_sym" wizard_direct_public_url='' direct_write_wizard "$PRINT_PORTAL_DIRECT_CONFIG_DIR"
+load_fnos_direct_env
+[[ $PRINT_PORTAL_DIRECT_ENABLED == true && -z $PRINT_PORTAL_DIRECT_PUBLIC_URL && $(cat "$ADMIN_TOKEN_FILE") == "$fixture_sym" ]]
 wizard_direct_action=disable direct_write_wizard "$PRINT_PORTAL_DIRECT_CONFIG_DIR"
 load_fnos_direct_env
 [[ $PRINT_PORTAL_DIRECT_ENABLED == false ]]

@@ -2,5 +2,5 @@
 set -eu
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 . "$(dirname "$0")/direct-settings"
-# Report the error to fnOS without logging wizard fields.
-direct_validate_wizard 2>"${TRIM_TEMP_LOGFILE:?}"
+# Report any error without logging wizard fields.
+direct_validate_wizard
