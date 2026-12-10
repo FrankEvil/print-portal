@@ -45,7 +45,7 @@ ghcr.io/frankevil/print-portal:${VERSION}
 默认镜像地址为阿里云杭州 ACR（`registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:${VERSION}`），国内直连满速；安装前由 `cmd/service-setup` 自动支持多源兜底预拉取（`registry.cn-hangzhou.aliyuncs.com` → `ghcr.nju.edu.cn` → `ghcr.1ms.run` → `ghcr.io`）。如需指定其他仓库，设置 `PRINT_PORTAL_IMAGE`：
 
 ```bash
-PRINT_PORTAL_IMAGE=ghcr.io/frankevil/print-portal:0.6.1
+PRINT_PORTAL_IMAGE=ghcr.io/frankevil/print-portal:0.7.0
 ```
 
 因此上架前必须：
@@ -57,7 +57,7 @@ PRINT_PORTAL_IMAGE=ghcr.io/frankevil/print-portal:0.6.1
 docker buildx build \
   --platform linux/amd64 \
   -f deployments/Dockerfile \
-  -t ghcr.io/<你的 GitHub 用户名>/print-portal:0.6.1 \
+  -t ghcr.io/<你的 GitHub 用户名>/print-portal:0.7.0 \
   --push .
 ```
 
@@ -85,7 +85,7 @@ dist/print-portal_<version>_<platform>.fpk
 指定版本或平台：
 
 ```bash
-VERSION=0.6.1 PLATFORM=x86 bash scripts/build-fpk.sh
+VERSION=0.7.0 PLATFORM=x86 bash scripts/build-fpk.sh
 ```
 
 ## 5. fnOS 应用包注意事项
@@ -95,12 +95,12 @@ VERSION=0.6.1 PLATFORM=x86 bash scripts/build-fpk.sh
 - `network_mode: host`：保留 USB、mDNS、局域网发现能力
 - `privileged: true` 和 `/dev/bus/usb`：USB 打印机需要
 - `config/resource` 中的 `docker-project` 让 fnOS 管理 Compose 生命周期
-- 首次安装向导会要求设置 `ADMIN_TOKEN`
+- 初装默认只走飞牛登录，不需要 Token。要让普通浏览器使用同一个后端，请在应用的配置向导单独开启，详见[共存、反代和回滚](FNOS_DIRECT.md)。
 - fnOS 应用包默认以应用用户运行；宿主机 CUPS / USB 权限由容器和 `privileged` 处理
 
 ## 6. 当前本地测试包
 
-本仓库 `dist/print-portal_0.6.1_x86.fpk` 是当前测试包，默认镜像地址为 `registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.6.1`。
+本仓库 `dist/print-portal_0.7.0_x86.fpk` 是当前发布包，默认镜像地址为 `registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.7.0`（包含双入口配置向导与同版本后端镜像）。
 
 正式上架前请完成：
 
@@ -119,11 +119,11 @@ VERSION=0.6.1 PLATFORM=x86 bash scripts/build-fpk.sh
 .github/workflows/docker-publish.yml
 ```
 
-推送 `main` 或 tag `v0.6.1` 后，会在 GitHub Actions 中构建并推送：
+推送 `main` 或 tag `v0.7.0` 后，会在 GitHub Actions 中构建并推送：
 
 ```text
 ghcr.io/frankevil/print-portal:latest
-ghcr.io/frankevil/print-portal:0.6.1
+ghcr.io/frankevil/print-portal:0.7.0
 ghcr.io/frankevil/print-portal:sha-<commit>
 ```
 
@@ -131,7 +131,7 @@ ghcr.io/frankevil/print-portal:sha-<commit>
 
 ```text
 registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:latest
-registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.6.1
+registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.7.0
 registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:sha-<commit>
 ```
 

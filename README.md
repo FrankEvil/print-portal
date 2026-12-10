@@ -4,7 +4,7 @@
 
 Print Portal 是一个面向 **家庭、小办公室、fnOS NAS** 的单用户局域网打印中心。它把 CUPS、打印驱动、文件转换、网页上传、IPP 网关、AirPrint 广播和任务管理整合进一个 Docker 容器，让没有打印服务器的普通 USB / 网络打印机也能被电脑、手机、平板直接使用。
 
-> 当前版本：`0.6.1` · 许可证：Apache-2.0
+> 当前版本：`0.7.0` · 许可证：Apache-2.0
 
 ## 界面预览
 
@@ -119,7 +119,7 @@ Print Portal 想解决的是完整的一整条链路：
 ### 6. fnOS 原生集成
 
 - fnOS 应用中心安装
-- 使用飞牛统一网关登录，不需要额外 Token
+- 使用飞牛统一网关登录，不需要额外 Token；新版 FPK 可[额外启用普通浏览器入口](docs/FNOS_DIRECT.md)，共用原队列和历史
 - 支持 fnOS 原生文件选择器，直接选择 NAS 文件打印
 - 内置 AirPrint mDNS，不依赖宿主 Avahi / D-Bus
 - 移动端管理页面适配
@@ -150,7 +150,7 @@ Print Portal 想解决的是完整的一整条链路：
 - **任务管理**：状态搜索、来源筛选、取消 / 暂停 / 恢复 / 重新打印
 - **队列维护**：清空队列、清空打印记录、同步清理 CUPS 历史
 - **驱动维护**：驱动状态、型号索引、上传安装 / 卸载、维护动作
-- **双认证模式**：fnOS 统一网关 / 独立版 Token
+- **双入口**：fnOS 网关登录可与独立浏览器 Token 同实例共存；普通 Docker 仍用 Token
 - **移动端管理**：打印机、任务、共享、驱动、CUPS、日志页面适配手机
 
 ## 2. 架构
@@ -225,10 +225,10 @@ docker compose up -d --build
 fnOS 用户使用 fpk：
 
 ```text
-dist/print-portal_0.6.1_x86.fpk
+dist/print-portal_0.7.0_x86.fpk
 ```
 
-启动后访问：
+普通 Docker 启动后访问（飞牛 FPK 从应用中心打开，普通浏览器接入见[双入口说明](docs/FNOS_DIRECT.md)）：
 
 ```text
 http://<主机局域网IP>:8088/
