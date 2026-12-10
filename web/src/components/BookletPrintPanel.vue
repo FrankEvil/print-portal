@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { TrimApp } from '@trimjs/web-app'
-import { adminToken, api, apiUrl } from '../api'
+import { apiFetch, api } from '../api'
 import { toast } from '../toast'
 import type { PaperArea, Printer } from '../types'
 import BookletPreview from './BookletPreview.vue'
@@ -167,10 +167,7 @@ async function pickNasPdf() {
     geometry.value = null
     sheetIndex.value = 0
     previewSide.value = 'front'
-    const headers: Record<string, string> = {}
-    if (adminToken.value) headers['X-Admin-Token'] = adminToken.value
-    const response = await fetch(apiUrl(`/api/nas/preview?path=${encodeURIComponent(path)}`), { headers })
-    if (!response.ok) throw new Error('无法读取 NAS 文件')
+    const response = await apiFetch(`/api/nas/preview?path=${encodeURIComponent(path)}`)
     await loadPdfData(await response.arrayBuffer())
     toast.success('已从 NAS 选择')
   } catch (e) {

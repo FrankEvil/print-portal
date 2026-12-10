@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { TrimApp } from '@trimjs/web-app'
-import { api, apiUrl } from '../api'
+import { api, apiUrl, apiFetch } from '../api'
 import { toast } from '../toast'
 import type { Printer } from '../types'
 import CropEditor from './CropEditor.vue'
@@ -185,7 +185,7 @@ async function inspectLocal(targets: InvoiceItem[]) {
       if (item.file) {
         data = await item.file.arrayBuffer()
       } else if (item.nasPath) {
-        const res = await fetch(item.sourceUrl)
+        const res = await apiFetch(item.sourceUrl)
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         data = await res.arrayBuffer()
       } else {

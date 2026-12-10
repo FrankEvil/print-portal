@@ -1,4 +1,5 @@
 #!/bin/bash
+export PATH="${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 
 run_with_timeout() {
     local secs="$1"
@@ -83,12 +84,31 @@ cleanup_unmanaged_container() {
     fi
 }
 
+# Before Docker creates the bind source as root, create it as the package
+# user. Upgrades preserve all settings and never generate or rotate a Token.
+direct_prepare_private() {
+    . "$(dirname "${BASH_SOURCE[0]}")/direct-settings"
+    direct_init_directory "${TRIM_PKGVAR:?}/direct-access"
+}
+
+service_preupgrade() {
+    direct_prepare_private
+}
+
 service_preinst() {
+    direct_prepare_private || return 1
     prepull_image
     cleanup_unmanaged_container
 }
 
+# An upgrade from an older FPK may have executed the previous pre-upgrade
+# hook. Ensure its newly introduced directory also exists after extraction.
+service_postupgrade() {
+    direct_prepare_private
+}
+
 service_postinst() {
+    direct_prepare_private || return 1
     mkdir -p "${TRIM_PKGVAR}/data" \
              "${TRIM_PKGVAR}/cups-etc" \
              "${TRIM_PKGVAR}/cups-spool" \

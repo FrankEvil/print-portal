@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { api, apiUrl } from '../api'
+import { api } from '../api'
+import JobFileDialog from '../components/JobFileDialog.vue'
 import { toast } from '../toast'
 import type { Job } from '../types'
 import { formatJobParams } from '../jobDisplay'
@@ -76,9 +77,7 @@ function canRestart(j: Job) {
 }
 
 
-function openJobFile(id: number) {
-  window.open(apiUrl(`/api/jobs/${id}/file`), '_blank')
-}
+const fileDialogJob = ref<number | null>(null)
 
 async function clearRecords() {
   if (clearing.value) return
@@ -119,6 +118,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <JobFileDialog v-if="fileDialogJob !== null" :job-id="fileDialogJob" @close="fileDialogJob = null" />
   <div class="admin-header">
     <div>
       <h1 class="admin-title">任务管理</h1>
@@ -181,7 +181,7 @@ onUnmounted(() => {
             <td class="admin-sub" data-label="时间">{{ new Date(j.created_at).toLocaleString('zh-CN', { hour12: false }) }}</td>
             <td data-label="操作">
               <div class="jobs-row-actions">
-                <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canFile(j) }" :disabled="!canFile(j)" @click="openJobFile(j.id)">查看文件</button>
+                <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canFile(j) }" :disabled="!canFile(j)" @click="fileDialogJob = j.id">查看文件</button>
                 <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canCancel(j) }" :disabled="!canCancel(j)" @click="act(j, 'cancel')">取消</button>
                 <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canRetry(j) }" :disabled="!canRetry(j)" @click="act(j, 'retry')">重试</button>
                 <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canHold(j) }" :disabled="!canHold(j)" @click="act(j, 'hold')">暂停</button>

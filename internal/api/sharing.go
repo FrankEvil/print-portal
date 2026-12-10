@@ -72,6 +72,13 @@ func (s *Server) handleSharing(w http.ResponseWriter, r *http.Request) {
 	for _, st := range statuses {
 		stateByQueue[st.Name] = st.State
 	}
+	webURL := fmt.Sprintf("http://%s/", net.JoinHostPort(host, webPort))
+	if s.cfg.AuthMode == "fnos" {
+		webURL = ""
+		if active, _ := s.cfg.DirectStatus(); active && s.cfg.DirectPublicURL != "" {
+			webURL = strings.TrimRight(s.cfg.DirectPublicURL, "/") + "/"
+		}
+	}
 	out := make([]sharingPrinter, 0, len(printers))
 	for _, p := range printers {
 		ppdURI := fmt.Sprintf("ipp://%s:%s/printers/%s", host, cupsPort, p.PPDQueue)
@@ -85,15 +92,17 @@ func (s *Server) handleSharing(w http.ResponseWriter, r *http.Request) {
 			IsDefault: p.IsDefault, IsShared: p.IsShared, AllowDiscovery: p.AllowDiscovery, AirPrint: p.AirPrint, DeviceURI: p.DeviceURI,
 			PPDQueue: p.PPDQueue, RAWQueue: p.RAWQueue,
 			PPDURI: ppdURI, RAWURI: rawURI,
-			WebURL: fmt.Sprintf("http://%s:%s/", host, webPort),
+			WebURL: webURL,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"auth_mode":   s.cfg.AuthMode,
-		"public_host": host,
-		"cups_port":   cupsPort,
-		"web_port":    webPort,
-		"printers":    out,
+		"auth_mode":      entryOf(r).mode,
+		"deploy_mode":    s.cfg.AuthMode,
+		"direct_web_url": webURL,
+		"public_host":    host,
+		"cups_port":      cupsPort,
+		"web_port":       webPort,
+		"printers":       out,
 	})
 }
 

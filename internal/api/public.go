@@ -149,14 +149,11 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 	var header *multipart.FileHeader
 	var file multipart.File
 	if previewID := strings.TrimSpace(r.FormValue("preview_id")); previewID != "" {
-		s.previewMu.Lock()
-		session, ok := s.previewSessions[previewID]
+		session, ok := s.lookupPreview(r, previewID)
 		if ok {
-			session.lastUsed = time.Now()
 			srcPath = session.path
 			filename = sanitizeFilename(session.name)
 		}
-		s.previewMu.Unlock()
 		if !ok {
 			writeError(w, http.StatusNotFound, "preview_not_found", "preview session not found or expired")
 			return
@@ -314,7 +311,7 @@ func (s *Server) handlePreviewSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "storage_error", err.Error())
 		return
 	}
-	id := fmt.Sprintf("%d", time.Now().UnixNano())
+	id := previewID()
 	rawPath := filepath.Join(dir, id+ext)
 	tmp, err := os.Create(rawPath)
 	if err != nil {
@@ -362,9 +359,7 @@ func (s *Server) handlePreviewSession(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = os.Remove(rawPath)
 	}
-	s.previewMu.Lock()
-	s.previewSessions[id] = &previewSession{path: previewPath, name: header.Filename, lastUsed: time.Now()}
-	s.previewMu.Unlock()
+	id = s.registerPreview(r, previewPath, header.Filename, "upload")
 	writeJSON(w, http.StatusOK, map[string]string{"preview_id": id})
 }
 
@@ -386,13 +381,8 @@ func (s *Server) handlePreviewSessionFromNAS(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusBadRequest, "invalid_path", "nas_path is required")
 		return
 	}
-	abs, err := filepath.Abs(filepath.Clean(raw))
+	real, err := s.resolveNASInput(r, raw)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_path", "invalid path")
-		return
-	}
-	real, err := filepath.EvalSymlinks(abs)
-	if err != nil || !s.allowedNASPath(real) {
 		writeError(w, http.StatusForbidden, "path_forbidden", "path is outside the configured NAS roots")
 		return
 	}
@@ -422,7 +412,7 @@ func (s *Server) handlePreviewSessionFromNAS(w http.ResponseWriter, r *http.Requ
 		writeConvertError(w, err)
 		return
 	}
-	id := s.registerPreviewFile(out, filepath.Base(real))
+	id := s.registerPreview(r, out, filepath.Base(real), "nas")
 	writeJSON(w, http.StatusOK, map[string]string{"preview_id": id})
 }
 
@@ -445,13 +435,10 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 	var src string
 	var cleanup func()
 	if previewID := strings.TrimSpace(r.FormValue("preview_id")); previewID != "" {
-		s.previewMu.Lock()
-		session, ok := s.previewSessions[previewID]
+		session, ok := s.lookupPreview(r, previewID)
 		if ok {
-			session.lastUsed = time.Now()
 			src = session.path
 		}
-		s.previewMu.Unlock()
 		if !ok {
 			writeError(w, http.StatusNotFound, "preview_not_found", "preview session not found or expired")
 			return
@@ -487,13 +474,8 @@ func (s *Server) handlePreview(w http.ResponseWriter, r *http.Request) {
 		src = tmp.Name()
 		cleanup = func() { _ = os.Remove(src) }
 	} else if raw := strings.TrimSpace(r.FormValue("nas_path")); raw != "" {
-		abs, err := filepath.Abs(filepath.Clean(raw))
+		real, err := s.resolveNASInput(r, raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_path", "invalid path")
-			return
-		}
-		real, err := filepath.EvalSymlinks(abs)
-		if err != nil || !s.allowedNASPath(real) {
 			writeError(w, http.StatusForbidden, "path_forbidden", "path is outside the configured NAS roots")
 			return
 		}
@@ -546,13 +528,8 @@ func (s *Server) handleNASPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_path", "path is required")
 		return
 	}
-	abs, err := filepath.Abs(filepath.Clean(raw))
+	real, err := s.resolveNASInput(r, raw)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_path", "invalid path")
-		return
-	}
-	real, err := filepath.EvalSymlinks(abs)
-	if err != nil || !s.allowedNASPath(real) {
 		writeError(w, http.StatusForbidden, "path_forbidden", "path is outside the configured NAS roots")
 		return
 	}
@@ -616,15 +593,9 @@ func (s *Server) handlePrintNAS(w http.ResponseWriter, r *http.Request) {
 	var dst string
 	_ = os.MkdirAll(filepath.Join(s.cfg.DataDir, "uploads"), 0o755)
 	if previewID := strings.TrimSpace(body.PreviewID); previewID != "" {
-		s.previewMu.Lock()
-		session, ok := s.previewSessions[previewID]
-		var srcPath string
-		if ok {
-			session.lastUsed = time.Now()
-			srcPath = session.path
-			filename = sanitizeFilename(session.name)
-		}
-		s.previewMu.Unlock()
+		session, ok := s.lookupPreview(r, previewID)
+		srcPath := session.path
+		filename = sanitizeFilename(session.name)
 		if !ok {
 			writeError(w, http.StatusNotFound, "preview_not_found", "preview session not found or expired")
 			return
@@ -639,20 +610,12 @@ func (s *Server) handlePrintNAS(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "path is required")
 			return
 		}
-		src, err := filepath.Abs(filepath.Clean(body.Path))
+		real, err := s.resolveNASInput(r, body.Path)
 		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "invalid path")
+			writeError(w, http.StatusForbidden, "path_forbidden", errNASForbidden.Error())
 			return
 		}
-		real, err := filepath.EvalSymlinks(src)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "file not found")
-			return
-		}
-		if !s.allowedNASPath(real) {
-			writeError(w, http.StatusForbidden, "path_forbidden", "path is outside the configured NAS roots")
-			return
-		}
+
 		info, err := os.Stat(real)
 		if err != nil || !info.Mode().IsRegular() {
 			writeError(w, http.StatusUnprocessableEntity, "invalid_path", "file not found")
@@ -880,7 +843,7 @@ func (s *Server) handleJobFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "job not found")
 		return
 	}
-	if j.Source != "web" {
+	if j.Source != "web" && j.Source != "maintenance" {
 		writeError(w, http.StatusNotFound, "not_found", "本地任务没有原始文件")
 		return
 	}

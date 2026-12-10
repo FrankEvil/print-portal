@@ -31,6 +31,9 @@ import (
 
 func main() {
 	cfg := config.Load()
+	if err := cfg.ValidateWeb(); err != nil {
+		log.Fatalf("invalid web configuration: %v", err)
+	}
 	if err := cfg.EnsureDataDir(); err != nil {
 		log.Fatalf("prepare data dir: %v", err)
 	}
@@ -146,45 +149,66 @@ func main() {
 		}
 	}()
 
+	// Both HTTP listeners share server and all its business services. Only
+	// the socket is allowed to interpret identity asserted by the fnOS gateway.
+	var socketServer *http.Server
 	if cfg.SocketPath != "" {
-		_ = os.MkdirAll(filepath.Dir(cfg.SocketPath), 0o755)
-		_ = os.Remove(cfg.SocketPath)
-		if ln, err := net.Listen("unix", cfg.SocketPath); err != nil {
-			logger.Printf("gateway socket listen %s: %v", cfg.SocketPath, err)
-		} else {
-			logger.Printf("gateway socket listening on %s", cfg.SocketPath)
-			go func() {
-				if err := http.Serve(ln, server.SocketHandler()); err != nil {
-					logger.Printf("gateway socket serve: %v", err)
-				}
-			}()
+		if err := os.MkdirAll(filepath.Dir(cfg.SocketPath), 0o755); err != nil {
+			logger.Fatalf("gateway socket directory: %v", err)
 		}
+		if info, err := os.Lstat(cfg.SocketPath); err == nil {
+			if info.Mode()&os.ModeSocket == 0 {
+				logger.Fatal("gateway socket path is not a socket")
+			}
+			if err := os.Remove(cfg.SocketPath); err != nil {
+				logger.Fatalf("remove stale gateway socket: %v", err)
+			}
+		}
+		ln, err := net.Listen("unix", cfg.SocketPath)
+		if err != nil {
+			logger.Fatalf("gateway socket listen: %v", err)
+		}
+		socketServer = &http.Server{Handler: server.SocketHandler(), ReadHeaderTimeout: 10 * time.Second}
+		logger.Printf("gateway socket listening on %s", cfg.SocketPath)
+		go func() {
+			if err := socketServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				logger.Fatalf("gateway socket serve: %v", err)
+			}
+		}()
 	}
-	httpServer := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           server.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
+	httpServer := &http.Server{Addr: cfg.Addr, Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	if active, reason := cfg.DirectStatus(); reason != "" {
+		logger.Printf("fnOS direct entry disabled: %s", reason)
+	} else if active {
+		logger.Printf("fnOS direct token entry enabled at %s", cfg.Addr)
 	}
-
-	go func() {
-		sigCh := make(chan os.Signal, 1)
-		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-		<-sigCh
-		logger.Printf("shutting down")
-		jobManager.Stop()
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer shutdownCancel()
-		_ = httpServer.Shutdown(shutdownCtx)
-		cancel()
-	}()
-
-	if cfg.AdminToken == "" {
-		logger.Printf("WARNING: ADMIN_TOKEN is empty; admin API is open (development only)")
-	}
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	errCh := make(chan error, 1)
+	go func() { errCh <- httpServer.ListenAndServe() }()
 	logger.Printf("printd listening on %s (cups=%s)", cfg.Addr, cfg.CUPSServer)
-	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		logger.Fatalf("listen: %v", err)
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if cfg.AuthMode != "fnos" {
+				logger.Fatalf("web listen: %v", err)
+			}
+			// A bad TCP listener must not take down a functioning fnOS socket.
+			logger.Printf("TCP listener unavailable (including HTTP health check); gateway remains available: %v", err)
+			<-sigCh
+		}
+	case <-sigCh:
 	}
+	logger.Printf("shutting down")
+	shutdownCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	cancel()
+	jobManager.Stop()
+	if socketServer != nil {
+		_ = socketServer.Shutdown(shutdownCtx)
+	}
+	_ = httpServer.Shutdown(shutdownCtx)
 }
 
 // airprintHost returns the LAN host clients use to reach this instance.

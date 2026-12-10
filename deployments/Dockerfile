@@ -57,6 +57,7 @@ RUN sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR
 RUN mkdir -p /opt/print-portal/web /app/data /etc/cups /var/spool/cups /var/log/cups
 COPY --from=build /out/printd /usr/local/bin/printd
 COPY --from=web /src/web/dist /opt/print-portal/web
+COPY deployments/fnos-direct-env.sh /usr/local/lib/print-portal/fnos-direct-env.sh
 COPY deployments/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

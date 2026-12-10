@@ -1,3 +1,9 @@
 #!/bin/bash
-. $(dirname $0)/installer
-$(basename $0) > $TRIM_TEMP_LOGFILE
+set -eu
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+. "$(dirname "$0")/direct-settings"
+case "${TRIM_PKGVAR:-}" in
+    /vol*/*|/usr/local/apps/@appdata/*) ;;
+    *) echo "无效的应用私有数据目录。" >"${TRIM_TEMP_LOGFILE:?}"; exit 1 ;;
+esac
+direct_write_wizard "$TRIM_PKGVAR/direct-access" 2>"${TRIM_TEMP_LOGFILE:?}"

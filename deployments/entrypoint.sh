@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+. /usr/local/lib/print-portal/fnos-direct-env.sh
+load_fnos_direct_env
+
 # ---------------------------------------------------------------------------
 # Print Portal container entrypoint: CUPS (127.0.0.1:631) + IPP gateway (8631)
 # ---------------------------------------------------------------------------

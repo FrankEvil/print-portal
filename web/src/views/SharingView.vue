@@ -1,28 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api } from '../api'
+import { api, entry } from '../api'
 import { toast } from '../toast'
 import { mergeObject } from '../utils/refresh'
 import type { SharingInfo, SharingPrinter } from '../types'
 import StatusBadge from '../components/StatusBadge.vue'
 
 const info = ref<SharingInfo | null>(null)
-const authMode = ref<'token' | 'fnos'>('token')
 const settings = ref({ public_host: '', cups_port: '8631', web_port: '8088' })
 const savingSettings = ref(false)
 const loading = ref(false)
 
-const webUrl = computed(() => {
-  if (!info.value) return ''
-  return `http://${info.value.public_host}:${info.value.web_port}/`
-})
-
+const webUrl = computed(() => info.value?.direct_web_url || '')
+const isStandalone = computed(() => (info.value?.deploy_mode || entry.value?.mode) === 'token')
 async function load() {
   loading.value = true
   try {
     const res = await api.get<SharingInfo>('/api/admin/sharing')
     info.value = mergeObject(info.value, res)
-    authMode.value = res.auth_mode || 'token'
     settings.value = mergeObject(settings.value, { public_host: res.public_host, cups_port: res.cups_port, web_port: res.web_port })
   } catch (e) {
     toast.error((e as Error).message)
@@ -131,7 +126,7 @@ onMounted(load)
     <button class="btn btn-ghost btn-sm btn-refresh" :disabled="loading" @click="load">↻ <span class="refresh-label">刷新</span></button>
   </div>
 
-  <section v-if="authMode !== 'fnos'" class="card">
+  <section class="card">
     <div class="section-head">
       <div>
         <h2 class="card-title">访问地址</h2>
@@ -141,12 +136,12 @@ onMounted(load)
     <div class="form-grid">
       <div class="field"><label>主机 / IP 地址（自动检测）</label><input v-model="settings.public_host" class="input" placeholder="例如 192.168.2.30" /></div>
       <div class="field"><label>CUPS 端口</label><input v-model="settings.cups_port" class="input" placeholder="8631" /></div>
-      <div class="field"><label>Web 端口</label><input v-model="settings.web_port" class="input" placeholder="8088" /></div>
+      <div v-if="isStandalone" class="field"><label>Web 端口</label><input v-model="settings.web_port" class="input" placeholder="8088" /></div>
     </div>
     <button class="btn btn-primary" style="margin-top: 16px" :disabled="savingSettings" @click="saveSettings">
       {{ savingSettings ? '保存中…' : '保存连接地址' }}
     </button>
-    <div class="share-web share-web-global">
+    <div v-if="webUrl" class="share-web share-web-global">
       网页打印地址：<a :href="webUrl" target="_blank" rel="noreferrer">{{ webUrl }}</a>
       <button class="btn btn-ghost btn-sm" @click="copy(webUrl)">复制</button>
     </div>

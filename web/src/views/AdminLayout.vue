@@ -1,21 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { api, setAdminToken } from '../api'
+import { entry, setAdminToken } from '../api'
 
 const router = useRouter()
 const menuOpen = ref(false)
-const authMode = ref<'token' | 'fnos'>('token')
-
-onMounted(async () => {
-  try {
-    const cfg = await api.get<{ mode: 'token' | 'fnos' }>('/api/auth/config')
-    authMode.value = cfg.mode
-  } catch {
-    /* default token */
-  }
-})
-
 function logout() {
   setAdminToken('')
   router.replace('/admin/login')
@@ -50,7 +39,7 @@ function logout() {
       </nav>
       <div class="admin-sidebar-footer">
         <router-link to="/" class="admin-print-link" style="display: block; padding: 10px 12px; color: var(--text-2); font-size: 14px">← 打印页</router-link>
-        <button v-if="authMode !== 'fnos'" class="btn btn-ghost btn-sm" @click="logout">退出登录</button>
+        <button v-if="entry?.mode === 'token'" class="btn btn-ghost btn-sm" @click="logout">退出登录</button>
       </div>
     </aside>
     <main class="admin-content">

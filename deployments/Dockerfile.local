@@ -5,6 +5,7 @@ FROM print-portal-print-portal:latest
 COPY printd-linux-arm64 /usr/local/bin/printd
 RUN rm -rf /opt/print-portal/web/* && mkdir -p /opt/print-portal/web
 COPY web/dist/ /opt/print-portal/web/
+COPY deployments/fnos-direct-env.sh /usr/local/lib/print-portal/fnos-direct-env.sh
 COPY deployments/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

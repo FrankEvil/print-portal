@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { adminToken } from '../api'
+import { apiFetch } from '../api'
 
 const props = withDefaults(defineProps<{
   src: string
@@ -50,12 +50,9 @@ async function resolveImageUrl(rawSrc: string): Promise<string> {
     ownBlobUrl = ''
   }
   if (!rawSrc) return ''
-  // NAS 图片地址在 token 模式下需要携带 X-Admin-Token 请求头，转为本地 Blob URL 以便 Canvas 读取像素
+  // Loaded API images share the authenticated, same-entry file path.
   if (!rawSrc.startsWith('blob:') && !rawSrc.startsWith('data:')) {
-    const headers: Record<string, string> = {}
-    if (adminToken.value) headers['X-Admin-Token'] = adminToken.value
-    const res = await fetch(rawSrc, { headers })
-    if (!res.ok) throw new Error(`加载图片失败：HTTP ${res.status}`)
+    const res = await apiFetch(rawSrc)
     const blob = await res.blob()
     ownBlobUrl = URL.createObjectURL(blob)
     return ownBlobUrl

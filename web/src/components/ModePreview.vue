@@ -2,7 +2,7 @@
 import { onUnmounted, ref, watch } from 'vue'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { adminToken, apiUrl } from '../api'
+import { openApiPdf } from '../composables/apiPdf'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(pdfjsWorker, document.baseURI).href
 
@@ -28,17 +28,7 @@ async function load() {
       await doc.destroy()
       doc = null
     }
-    const url = props.src.startsWith('http') ? props.src : apiUrl(props.src)
-    // PDF.js fetches a URL without our X-Admin-Token header. Load the bytes
-    // with fetch first so token-mode deployments do not return 401 here.
-    const response = await fetch(url, {
-      headers: adminToken.value ? { 'X-Admin-Token': adminToken.value } : {},
-    })
-    if (!response.ok) {
-      throw new Error(`加载预览失败：HTTP ${response.status}`)
-    }
-    const data = await response.arrayBuffer()
-    const loaded = await pdfjsLib.getDocument({ data }).promise
+    const loaded = await openApiPdf(props.src)
     if (request !== token) {
       await loaded.destroy()
       return

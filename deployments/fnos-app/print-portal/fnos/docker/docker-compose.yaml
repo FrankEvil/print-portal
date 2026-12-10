@@ -8,6 +8,7 @@ services:
     network_mode: host
     privileged: true
     volumes:
+      - ${TRIM_PKGVAR:?}/direct-access:/run/print-portal-direct:ro
       - ${TRIM_PKGVAR:?}/data:/app/data
       - ${TRIM_PKGVAR:?}/cups-etc:/etc/cups
       - ${TRIM_PKGVAR:?}/cups-spool:/var/spool/cups
@@ -19,6 +20,7 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - PRINT_PORTAL_AUTH_MODE=fnos
+      - PRINT_PORTAL_DIRECT_CONFIG_DIR=/run/print-portal-direct
       - PRINT_PORTAL_VERSION=${VERSION}
       - PRINTD_SOCKET=/run/print-portal/app.sock
       - PRINT_PORTAL_APP_NAME=print-portal

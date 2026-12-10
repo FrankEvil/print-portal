@@ -1,7 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist'
-import { adminToken } from '../api'
+import { openApiPdf } from './apiPdf'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(pdfjsWorker, document.baseURI).href
 
@@ -57,16 +57,15 @@ export function usePdfPreview() {
     await closeDocument()
     if (!key) return null
     const seq = ++loadSeq
-    const httpHeaders = adminToken.value ? { 'X-Admin-Token': adminToken.value } : undefined
     const password = source.password || undefined
     let loaded: PDFDocumentProxy
     if (source.file && source.isPdf) {
       const data = await source.file.arrayBuffer()
       loaded = await pdfjsLib.getDocument({ data, password }).promise
     } else if (source.pdfUrl) {
-      loaded = await pdfjsLib.getDocument({ url: source.pdfUrl, httpHeaders, password }).promise
+      loaded = await openApiPdf(source.pdfUrl, password)
     } else {
-      loaded = await pdfjsLib.getDocument({ url: source.nasPreviewUrl(source.nasPath), httpHeaders, password }).promise
+      loaded = await openApiPdf(source.nasPreviewUrl(source.nasPath), password)
     }
     if (seq !== loadSeq) {
       await loaded.destroy()

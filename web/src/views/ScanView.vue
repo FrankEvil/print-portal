@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { api, apiUrl } from '../api'
+import { api, entry } from '../api'
+import { useApiFile } from '../composables/useApiFile'
 import { toast } from '../toast'
 import { mergeArray } from '../utils/refresh'
 import type { ScanDiagnosis, ScanJob, Scanner } from '../types'
@@ -77,13 +78,9 @@ async function scan() {
   }
 }
 
-function downloadUrl(id: number) {
-  return apiUrl(`/api/scans/${id}/download`)
-}
-
-function previewUrl(id: number) {
-  return apiUrl(`/api/scans/${id}/download?inline=1`)
-}
+const assetPath = computed(() => result.value?.status === 'completed' ? `/api/scans/${result.value.id}/download?inline=1` : '')
+const mediaType = computed(() => ({ pdf: 'application/pdf', jpeg: 'image/jpeg', png: 'image/png' }[result.value?.format || ''] || ''))
+const { url: scanUrl, error: fileError } = useApiFile(assetPath, mediaType)
 
 function openInNewWindow() {
   window.open(window.location.href, '_blank', 'noopener')
@@ -106,7 +103,7 @@ onMounted(discover)
         <router-link to="/">打印</router-link>
         <router-link to="/scan" class="router-link-active">扫描</router-link>
         <router-link to="/admin">管理</router-link>
-        <button class="nav-link-btn" type="button" @click="openInNewWindow">新窗口</button>
+        <button v-if="entry?.mode === 'fnos'" class="nav-link-btn" type="button" @click="openInNewWindow">新窗口</button>
       </nav>
     </header>
 
@@ -207,11 +204,13 @@ onMounted(discover)
         </div>
         <StatusBadge :status="result.status" />
       </div>
-      <div v-if="result.status === 'completed'" style="margin: 16px 0">
-        <iframe v-if="result.format === 'pdf'" :src="previewUrl(result.id)" style="width: 100%; height: 520px; border: 1px solid var(--line); border-radius: 12px"></iframe>
-        <img v-else :src="previewUrl(result.id)" alt="扫描预览" style="max-width: 100%; border: 1px solid var(--line); border-radius: 12px" />
+      <div v-if="scanUrl" style="margin: 16px 0">
+        <iframe v-if="result.format === 'pdf'" :src="scanUrl" style="width: 100%; height: 520px; border: 1px solid var(--line); border-radius: 12px"></iframe>
+        <img v-else :src="scanUrl" alt="扫描预览" style="max-width: 100%; border: 1px solid var(--line); border-radius: 12px" />
       </div>
-      <a :href="downloadUrl(result.id)" class="btn btn-primary" download>下载扫描文件</a>
+      <p v-if="fileError" role="alert">{{ fileError }}</p>
+      <p v-else-if="result.status === 'completed' && !scanUrl">正在读取扫描文件…</p>
+      <a v-if="scanUrl" :href="scanUrl" class="btn btn-primary" :download="result.filename">下载扫描文件</a>
     </section>
   </main>
 </template>

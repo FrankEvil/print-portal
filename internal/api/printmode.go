@@ -77,7 +77,7 @@ func (s *Server) handlePrintModeIDCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "compose_failed", err.Error())
 		return
 	}
-	previewID := s.registerPreviewFile(out, "身份证.pdf")
+	previewID := s.registerPreview(r, out, "身份证.pdf", "composed")
 	success = true
 	writeJSON(w, http.StatusOK, map[string]any{
 		"preview_id": previewID,
@@ -152,8 +152,8 @@ func (s *Server) handlePrintModeInvoice(w http.ResponseWriter, r *http.Request) 
 				writeError(w, http.StatusUnprocessableEntity, "invalid_file", "缺少 NAS 路径")
 				return
 			}
-			real, err := filepath.EvalSymlinks(nasPath)
-			if err != nil || !s.allowedNASPath(real) {
+			real, err := s.resolveNASInput(r, nasPath)
+			if err != nil {
 				writeError(w, http.StatusForbidden, "path_forbidden", "NAS 文件不在允许的目录内")
 				return
 			}
@@ -215,7 +215,7 @@ func (s *Server) handlePrintModeInvoice(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "compose_failed", err.Error())
 		return
 	}
-	previewID := s.registerPreviewFile(out, "发票.pdf")
+	previewID := s.registerPreview(r, out, "发票.pdf", "composed")
 	success = true
 	writeJSON(w, http.StatusOK, map[string]any{
 		"preview_id": previewID,
@@ -278,12 +278,7 @@ func (s *Server) handlePrintModeInspect(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handlePrintModePreview(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	s.previewMu.Lock()
-	session, ok := s.previewSessions[id]
-	if ok {
-		session.lastUsed = time.Now()
-	}
-	s.previewMu.Unlock()
+	session, ok := s.lookupPreview(r, id)
 	if !ok {
 		writeError(w, http.StatusNotFound, "not_found", "预览不存在或已过期")
 		return
@@ -292,14 +287,6 @@ func (s *Server) handlePrintModePreview(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("Cache-Control", "no-store")
 	http.ServeFile(w, r, session.path)
-}
-
-func (s *Server) registerPreviewFile(path, name string) string {
-	id := fmt.Sprintf("%d", time.Now().UnixNano())
-	s.previewMu.Lock()
-	s.previewSessions[id] = &previewSession{path: path, name: name, lastUsed: time.Now()}
-	s.previewMu.Unlock()
-	return id
 }
 
 func saveMultipartFile(file multipart.File, dst string) error {

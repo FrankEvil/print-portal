@@ -2,7 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { TrimApp } from '@trimjs/web-app'
-import { adminToken, api, apiUrl, ApiRequestError } from '../api'
+import { entry, nasPicker, api, apiUrl, ApiRequestError } from '../api'
+import JobFileDialog from '../components/JobFileDialog.vue'
 import { toast } from '../toast'
 import type { Job, LayoutGeometry, PaperArea, PPDOption, Printer } from '../types'
 import { formatJobParams } from '../jobDisplay'
@@ -33,7 +34,6 @@ const paperAreas = ref<PaperArea[]>([])
 const file = ref<File | null>(null)
 const nasPath = ref('')
 const nasPicking = ref(false)
-const authMode = ref<'token' | 'fnos'>('token')
 const fileUrl = ref('')
 const dragging = ref(false)
 const submitting = ref(false)
@@ -561,33 +561,16 @@ async function measurePreviewDocument(doc: PDFDocumentProxy): Promise<{ count: n
 // fetchGeometry asks the server how the pages land on each sheet. The response
 // is a few kilobytes, so this costs one round trip instead of a file transfer.
 async function fetchGeometry(count: number, aspect: number): Promise<LayoutGeometry> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (adminToken.value) headers['X-Admin-Token'] = adminToken.value
-  const res = await fetch(apiUrl('/api/preview/geometry'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      printer_id: selectedPrinter.value || 0,
-      layout_options: layoutOptionsPayload.value,
-      page_range: form.value.page_range,
-      page_parity: form.value.page_parity,
-      paper_size: form.value.paper_size,
-      orientation: form.value.orientation,
-      page_count: count,
-      page_aspect: aspect,
-    }),
+  return api.post<LayoutGeometry>('/api/preview/geometry', {
+    printer_id: selectedPrinter.value || 0,
+    layout_options: layoutOptionsPayload.value,
+    page_range: form.value.page_range,
+    page_parity: form.value.page_parity,
+    paper_size: form.value.paper_size,
+    orientation: form.value.orientation,
+    page_count: count,
+    page_aspect: aspect,
   })
-  if (!res.ok) {
-    let message = '版面计算失败'
-    try {
-      const payload = await res.json()
-      message = payload?.error?.message || message
-    } catch {
-      /* ignore */
-    }
-    throw new Error(message)
-  }
-  return (await res.json()) as LayoutGeometry
 }
 
 // drawSheet paints one physical sheet: white paper, then every page placed at
@@ -940,6 +923,7 @@ function clearSource() {
 }
 
 async function pickNasFile() {
+  if (!nasPicker.value) return
   nasPicking.value = true
   toast.info('正在打开 NAS 文件选择器…')
   try {
@@ -957,7 +941,6 @@ async function pickNasFile() {
       accept: ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.ps'],
       sidebarGroup: ['myFiles', 'otherShare', 'favorites'],
     })
-    console.log('[PrintPortal] pickUserFile result', result)
     const path = result?.data?.[0]
     if (path) {
       previewSessionId = ''
@@ -983,15 +966,6 @@ async function pickNasFile() {
     toast.error((e as Error).message || '选择 NAS 文件失败')
   } finally {
     nasPicking.value = false
-  }
-}
-
-async function loadAuthMode() {
-  try {
-    const cfg = await api.get<{ mode: 'token' | 'fnos' }>('/api/auth/config')
-    authMode.value = cfg.mode
-  } catch {
-    /* default token */
   }
 }
 
@@ -1115,9 +1089,7 @@ async function submit() {
   }
 }
 
-function openJobFile(id: number) {
-  window.open(apiUrl(`/api/jobs/${id}/file`), '_blank')
-}
+const fileDialogJob = ref<number | null>(null)
 
 async function cancelJob(id: number) {
   try {
@@ -1155,7 +1127,6 @@ function openInNewWindow() {
 }
 
 onMounted(async () => {
-  await loadAuthMode()
   await loadPrinters()
   await loadPPDOptions()
   jobsPoller.refresh()
@@ -1174,6 +1145,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <JobFileDialog v-if="fileDialogJob !== null" :job-id="fileDialogJob" @close="fileDialogJob = null" />
   <main class="page">
     <header class="topbar">
       <div class="brand">
@@ -1187,7 +1159,7 @@ onUnmounted(() => {
         <router-link to="/" class="router-link-active">打印</router-link>
         <router-link to="/scan">扫描</router-link>
         <router-link to="/admin">管理</router-link>
-        <button class="nav-link-btn" type="button" @click="openInNewWindow">新窗口</button>
+        <button v-if="entry?.mode === 'fnos'" class="nav-link-btn" type="button" @click="openInNewWindow">新窗口</button>
       </nav>
     </header>
 
@@ -1233,7 +1205,7 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
-          <button v-if="authMode === 'fnos'" class="btn btn-ghost btn-sm" type="button" :disabled="nasPicking" @click="pickNasFile">
+          <button v-if="nasPicker" class="btn btn-ghost btn-sm" type="button" :disabled="nasPicking" @click="pickNasFile">
             {{ nasPicking ? '打开选择器…' : '从 NAS 选择' }}
           </button>
         </div>
@@ -1609,10 +1581,10 @@ onUnmounted(() => {
         <p class="card-desc" style="text-align: center; margin-top: 10px">提交后即可离开，任务在后台排队处理</p>
       </section>
       </div>
-      <IdCardPrintPanel v-else-if="printMode === 'idcard'" :printers="printers" v-model:printer-id="selectedPrinter" :nas-enabled="authMode === 'fnos'" @submitted="refreshJobs" />
-      <InvoicePrintPanel v-else-if="printMode === 'invoice'" :printers="printers" v-model:printer-id="selectedPrinter" :nas-enabled="authMode === 'fnos'" @submitted="refreshJobs" />
-      <ImagePrintPanel v-else-if="printMode === 'photos'" :printers="printers" v-model:printer-id="selectedPrinter" :paper-choices="paperChoices" :paper-areas="paperAreas" :nas-enabled="authMode === 'fnos'" @submitted="refreshJobs" />
-      <BookletPrintPanel v-else :printers="printers" v-model:printer-id="selectedPrinter" :paper-choices="paperChoices" :paper-areas="paperAreas" :duplex-supported="supportsDuplex" :nas-enabled="authMode === 'fnos'" @submitted="refreshJobs" />
+      <IdCardPrintPanel v-else-if="printMode === 'idcard'" :printers="printers" v-model:printer-id="selectedPrinter" :nas-enabled="nasPicker" @submitted="refreshJobs" />
+      <InvoicePrintPanel v-else-if="printMode === 'invoice'" :printers="printers" v-model:printer-id="selectedPrinter" :nas-enabled="nasPicker" @submitted="refreshJobs" />
+      <ImagePrintPanel v-else-if="printMode === 'photos'" :printers="printers" v-model:printer-id="selectedPrinter" :paper-choices="paperChoices" :paper-areas="paperAreas" :nas-enabled="nasPicker" @submitted="refreshJobs" />
+      <BookletPrintPanel v-else :printers="printers" v-model:printer-id="selectedPrinter" :paper-choices="paperChoices" :paper-areas="paperAreas" :duplex-supported="supportsDuplex" :nas-enabled="nasPicker" @submitted="refreshJobs" />
     </template>
 
     <section class="card" style="margin-top: 20px">
@@ -1635,7 +1607,7 @@ onUnmounted(() => {
           </div>
           <StatusBadge :status="j.status" />
           <div class="job-actions">
-            <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canViewJobFile(j) }" :disabled="!canViewJobFile(j)" @click="openJobFile(j.id)">查看文件</button>
+            <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canViewJobFile(j) }" :disabled="!canViewJobFile(j)" @click="fileDialogJob = j.id">查看文件</button>
             <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canCancelJob(j) }" :disabled="!canCancelJob(j)" @click="cancelJob(j.id)">取消</button>
             <button class="btn btn-ghost btn-sm" :class="{ 'is-hidden': !canRetryJob(j) }" :disabled="!canRetryJob(j)" @click="retryJob(j.id)">重试</button>
           </div>

@@ -90,6 +90,10 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func newTestServer(t *testing.T) (*testClient, *storage.Store) {
+	return newAuthenticatedTestServer(t, true)
+}
+
+func newAuthenticatedTestServer(t *testing.T, defaultLogin bool) (*testClient, *storage.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := storage.Open(filepath.Join(dir, "test.db"))
@@ -100,7 +104,7 @@ func newTestServer(t *testing.T) (*testClient, *storage.Store) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{
-		Addr: ":0", DataDir: dir, AdminToken: "secret", MaxUploadMB: 10,
+		Addr: ":0", DataDir: dir, AuthMode: "token", AdminToken: "secret", MaxUploadMB: 10,
 		CUPSServer: "127.0.0.1:631", Version: "test",
 	}
 	cupsClient := cups.NewClient(testRunner{}, "")
@@ -114,6 +118,9 @@ func newTestServer(t *testing.T) (*testClient, *storage.Store) {
 	handler := server.Handler()
 	client := &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if defaultLogin && req.Header.Get("X-Admin-Token") == "" {
+				req.Header.Set("X-Admin-Token", "secret")
+			}
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, req)
 			return rec.Result(), nil
@@ -141,7 +148,7 @@ func TestHealth(t *testing.T) {
 }
 
 func TestAdminAuth(t *testing.T) {
-	ts, _ := newTestServer(t)
+	ts, _ := newAuthenticatedTestServer(t, false)
 	res, err := ts.Get(ts.URL + "/api/admin/overview")
 	if err != nil {
 		t.Fatal(err)
@@ -426,7 +433,9 @@ func TestFnOSStaticIndexUsesPrefixBaseAndAssets(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/app/print-portal/", nil)
 	req.Header.Set("X-Trim-Userid", "1")
 	rec := httptest.NewRecorder()
-	s.staticHandler().ServeHTTP(rec, req)
+	s.mux = http.NewServeMux()
+	s.mux.Handle("/", s.staticHandler())
+	s.SocketHandler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("index status = %d", rec.Code)
 	}
@@ -437,7 +446,7 @@ func TestFnOSStaticIndexUsesPrefixBaseAndAssets(t *testing.T) {
 	assetReq := httptest.NewRequest(http.MethodGet, "/app/print-portal/assets/app.js", nil)
 	assetReq.Header.Set("X-Trim-Userid", "1")
 	assetRec := httptest.NewRecorder()
-	s.staticHandler().ServeHTTP(assetRec, assetReq)
+	s.SocketHandler().ServeHTTP(assetRec, assetReq)
 	if assetRec.Code != http.StatusOK {
 		t.Errorf("asset status = %d", assetRec.Code)
 	}
@@ -471,7 +480,7 @@ func TestPreviewSessionFromNAS(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.Config{
-		Addr: ":0", DataDir: dataDir, AdminToken: "secret", MaxUploadMB: 10,
+		Addr: ":0", DataDir: dataDir, AuthMode: "token", AdminToken: "secret", MaxUploadMB: 10,
 		CUPSServer: "127.0.0.1:631", NASRoots: nasRoot, Version: "test",
 	}
 	cupsClient := cups.NewClient(testRunner{}, "")
@@ -486,6 +495,7 @@ func TestPreviewSessionFromNAS(t *testing.T) {
 
 	post := func(payload string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/preview/session-from-nas", strings.NewReader(payload))
+		req.Header.Set("X-Admin-Token", "secret")
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -523,6 +533,7 @@ func TestPreviewSessionFromNAS(t *testing.T) {
 	}
 
 	getReq := httptest.NewRequest(http.MethodGet, "/api/printmode/preview/"+out.PreviewID, nil)
+	getReq.Header.Set("X-Admin-Token", "secret")
 	getRec := httptest.NewRecorder()
 	handler.ServeHTTP(getRec, getReq)
 	if getRec.Code != http.StatusOK {

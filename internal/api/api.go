@@ -2,10 +2,10 @@ package api
 
 import (
 	"bytes"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net"
@@ -47,9 +47,10 @@ type Server struct {
 }
 
 type previewSession struct {
-	path     string
-	name     string
-	lastUsed time.Time
+	scope, origin string
+	path          string
+	name          string
+	lastUsed      time.Time
 }
 
 // SweepPreviewSessions drops preview sessions unused for longer than maxAge
@@ -149,10 +150,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/printers/{id}/ppd-options", s.handlePublicPPDOptions)
 	s.mux.HandleFunc("GET /api/printers/{id}/paper-areas", s.handlePublicPaperAreas)
 	s.mux.HandleFunc("POST /api/print", s.handlePrint)
-	s.mux.HandleFunc("POST /api/print/nas", s.handlePrintNAS)
+	s.mux.HandleFunc("POST /api/print/nas", requireMountedFiles(s.handlePrintNAS))
 	s.mux.HandleFunc("POST /api/preview", s.handlePreview)
 	s.mux.HandleFunc("POST /api/preview/session", s.handlePreviewSession)
-	s.mux.HandleFunc("POST /api/preview/session-from-nas", s.handlePreviewSessionFromNAS)
+	s.mux.HandleFunc("POST /api/preview/session-from-nas", requireMountedFiles(s.handlePreviewSessionFromNAS))
 	s.mux.HandleFunc("POST /api/preview/geometry", s.handlePreviewGeometry)
 	s.mux.HandleFunc("POST /api/printmode/idcard", s.handlePrintModeIDCard)
 	s.mux.HandleFunc("POST /api/printmode/invoice", s.handlePrintModeInvoice)
@@ -163,7 +164,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/printmode/photos/manual", s.handlePrintModePhotosManual)
 	s.mux.HandleFunc("POST /api/printmode/longimage", s.handlePrintModeLongImage)
 	s.mux.HandleFunc("GET /api/printmode/preview/{id}", s.handlePrintModePreview)
-	s.mux.HandleFunc("GET /api/nas/preview", s.handleNASPreview)
+	s.mux.HandleFunc("GET /api/nas/preview", requireMountedFiles(s.handleNASPreview))
 	s.mux.HandleFunc("GET /api/jobs", s.handleListJobs)
 	s.mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
 	s.mux.HandleFunc("GET /api/jobs/{id}/preview", s.handleJobPreview)
@@ -231,145 +232,6 @@ func (s *Server) routes() {
 	s.mux.Handle("/", s.staticHandler())
 }
 
-// Handler returns the root handler for the TCP listener.
-func (s *Server) Handler() http.Handler {
-	return s.buildHandler(false)
-}
-
-// SocketHandler returns the root handler for the fnOS gateway Unix socket.
-// fnOS injects identity headers there, so only this listener may trust them.
-func (s *Server) SocketHandler() http.Handler {
-	return s.buildHandler(true)
-}
-
-func (s *Server) buildHandler(trustedSocket bool) http.Handler {
-	return s.loggingMiddleware(s.stripGatewayPrefix(s.authMiddleware(trustedSocket, s.mux)))
-}
-
-func (s *Server) stripGatewayPrefix(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.AuthMode == "fnos" && s.cfg.FnOSPrefix != "" {
-			prefix := strings.TrimRight(s.cfg.FnOSPrefix, "/")
-			if strings.HasPrefix(r.URL.Path, prefix) {
-				r2 := r.Clone(r.Context())
-				u := *r.URL
-				u.Path = strings.TrimPrefix(u.Path, prefix)
-				if u.Path == "" {
-					u.Path = "/"
-				}
-				r2.URL = &u
-				r = r2
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (s *Server) authMiddleware(trustedSocket bool, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Empty mode is the legacy/test default; production always sets token
-		// or fnos via config.Load.
-		if s.cfg.AuthMode == "" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		// Static files are public so the login page can load; all API routes
-		// except the two auth endpoints require authentication.
-		if !strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/api/auth/config" || r.URL.Path == "/api/auth/login" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if s.cfg.AuthMode == "fnos" {
-			// X-Trim-* headers are plain HTTP headers. They are only
-			// trustworthy when the request comes from the fnOS gateway over a
-			// Unix socket; a LAN client could otherwise forge them by calling
-			// port 8088 directly.
-			if !trustedSocket {
-				writeError(w, http.StatusUnauthorized, "fnos_gateway_required", "请从 fnOS 应用中心打开")
-				return
-			}
-			if strings.TrimSpace(r.Header.Get("X-Trim-Userid")) == "" {
-				writeError(w, http.StatusUnauthorized, "unauthorized", "fnOS login required")
-				return
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
-		if s.cfg.AdminToken == "" {
-			next.ServeHTTP(w, r)
-			return
-		}
-		if subtle.ConstantTimeCompare([]byte(tokenFromRequest(r)), []byte(s.cfg.AdminToken)) != 1 {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or missing token")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func tokenFromRequest(r *http.Request) string {
-	token := r.Header.Get("X-Admin-Token")
-	if token == "" {
-		auth := r.Header.Get("Authorization")
-		token = strings.TrimPrefix(auth, "Bearer ")
-	}
-	return token
-}
-
-func (s *Server) admin(pattern string, h http.HandlerFunc) {
-	s.mux.Handle(pattern, s.requireAdmin(h))
-}
-
-func (s *Server) requireAdmin(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.AuthMode == "fnos" {
-			if strings.TrimSpace(r.Header.Get("X-Trim-Userid")) == "" || r.Header.Get("X-Trim-Isadmin") != "true" {
-				writeError(w, http.StatusForbidden, "forbidden", "fnOS administrator required")
-				return
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
-		if s.cfg.AdminToken == "" {
-			// Development mode: no token configured.
-			next.ServeHTTP(w, r)
-			return
-		}
-		if subtle.ConstantTimeCompare([]byte(tokenFromRequest(r)), []byte(s.cfg.AdminToken)) != 1 {
-			writeError(w, http.StatusUnauthorized, "unauthorized", "invalid or missing ADMIN_TOKEN")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (s *Server) handleAuthConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"mode":          s.cfg.AuthMode,
-		"token_login":   s.cfg.AuthMode != "fnos",
-		"auth_required": true,
-	})
-}
-
-func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.AuthMode == "fnos" {
-		writeError(w, http.StatusBadRequest, "not_supported", "fnOS authentication is handled by the gateway")
-		return
-	}
-	var body struct {
-		Token string `json:"token"`
-	}
-	if err := decodeJSON(r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	if s.cfg.AdminToken == "" || subtle.ConstantTimeCompare([]byte(body.Token), []byte(s.cfg.AdminToken)) == 1 {
-		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
-		return
-	}
-	writeError(w, http.StatusUnauthorized, "unauthorized", "invalid token")
-}
-
 func (s *Server) serveStaticFile(w http.ResponseWriter, r *http.Request, path, prefix string) {
 	clean := filepath.Clean(strings.TrimPrefix(path, "/"))
 	if clean == "." {
@@ -393,6 +255,10 @@ func (s *Server) serveStaticFile(w http.ResponseWriter, r *http.Request, path, p
 		http.ServeFile(w, r, full)
 		return
 	}
+	if strings.HasPrefix(clean, "assets/") || filepath.Ext(clean) != "" {
+		http.NotFound(w, r)
+		return
+	}
 	s.serveIndex(w, r, prefix)
 }
 
@@ -410,7 +276,12 @@ func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request, prefix strin
 	if prefix != "" {
 		base = strings.TrimRight(prefix, "/") + "/"
 	}
-	body = bytes.Replace(body, []byte("<head>"), []byte(`<head><base href="`+base+`">`), 1)
+	baseTag := []byte(`<base href="` + html.EscapeString(base) + `">`)
+	if bytes.Contains(body, []byte(`<base href="/">`)) {
+		body = bytes.Replace(body, []byte(`<base href="/">`), baseTag, 1)
+	} else {
+		body = bytes.Replace(body, []byte("<head>"), append([]byte("<head>"), baseTag...), 1)
+	}
 	if prefix != "" {
 		body = bytes.ReplaceAll(body, []byte(`"/assets/`), []byte(`"`+prefix+`/assets/`))
 	}
@@ -450,67 +321,26 @@ func (s *Server) fnosLoginURL(r *http.Request) string {
 }
 
 func (s *Server) staticHandler() http.Handler {
-	if s.cfg.AuthMode == "fnos" && s.cfg.FnOSPrefix != "" {
-		prefix := strings.TrimRight(s.cfg.FnOSPrefix, "/")
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			path := r.URL.Path
-			if strings.HasPrefix(path, prefix) {
-				path = strings.TrimPrefix(path, prefix)
-				if path == "" {
-					path = "/"
-				}
-			}
-			if path == "/healthz" || strings.HasPrefix(path, "/api/") {
-				http.NotFound(w, r)
-				return
-			}
-			// Static assets are harmless and must load even if the gateway
-			// does not forward identity headers on asset requests.
-			if strings.HasPrefix(path, "/assets/") {
-				s.serveStaticFile(w, r, path, prefix)
-				return
-			}
-			if strings.TrimSpace(r.Header.Get("X-Trim-Userid")) == "" {
-				if target := s.fnosLoginURL(r); target != "" {
-					http.Redirect(w, r, target, http.StatusFound)
-					return
-				}
-				http.Error(w, "fnOS login required; open from the fnOS app center", http.StatusUnauthorized)
-				return
-			}
-			s.serveStaticFile(w, r, path, prefix)
-		})
-	}
-	if s.cfg.StaticDir == "" {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" {
-				http.NotFound(w, r)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]string{"service": "print-portal", "message": "frontend not built"})
-		})
-	}
-	fileServer := http.FileServer(http.Dir(s.cfg.StaticDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/healthz" {
+		path := r.URL.Path
+		e := entryOf(r)
+		if strings.HasPrefix(path, "/api/") || path == "/healthz" || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 			http.NotFound(w, r)
 			return
 		}
-		clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
-		if clean == "." {
-			clean = ""
-		}
-		if clean == "" || clean == "index.html" {
-			s.serveIndex(w, r, "")
+		if e.disabled || (e.gateway && e.subject == "" && !strings.HasPrefix(path, "/assets/")) {
+			if target := s.fnosLoginURL(r); target != "" {
+				http.Redirect(w, r, target, http.StatusFound)
+			} else {
+				http.Error(w, "fnOS login required; open from the fnOS app center", http.StatusUnauthorized)
+			}
 			return
 		}
-		full := filepath.Join(s.cfg.StaticDir, clean)
-		if info, err := os.Stat(full); err == nil && !info.IsDir() {
-			fileServer.ServeHTTP(w, r)
+		if s.cfg.StaticDir == "" {
+			writeJSON(w, 200, map[string]string{"service": "print-portal", "message": "frontend not built"})
 			return
 		}
-		// SPA fallback.
-		s.serveIndex(w, r, "")
+		s.serveStaticFile(w, r, path, strings.TrimSuffix(e.basePath, "/"))
 	})
 }
 

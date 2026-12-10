@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, setAdminToken, adminToken } from '../api'
+import { loginReturnPath } from '../entryPolicy'
 import { toast } from '../toast'
 
 const route = useRoute()
@@ -12,14 +13,13 @@ const loading = ref(false)
 async function login() {
   if (!token.value.trim()) return toast.error('请输入 ADMIN_TOKEN')
   loading.value = true
-  const previous = adminToken.value
-  setAdminToken(token.value.trim())
+  const candidate = token.value.trim()
   try {
-    await api.post('/api/auth/login', { token: token.value.trim() })
+    await api.post('/api/auth/login', { token: candidate })
+    setAdminToken(candidate)
     toast.success('登录成功')
-    router.replace((route.query.redirect as string) || '/')
+    router.replace(loginReturnPath(route.query.redirect))
   } catch (e) {
-    setAdminToken(previous)
     toast.error((e as Error).message)
   } finally {
     loading.value = false

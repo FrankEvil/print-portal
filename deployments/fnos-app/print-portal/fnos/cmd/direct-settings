@@ -1,0 +1,86 @@
+#!/bin/bash
+# Sourced by the package lifecycle. Parameter values come from wizard/config;
+# never echo secrets, load user files as shell code, or use secret CLI arguments.
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+direct_sync_owner() {
+    local target="$1"
+    if [[ "$(id -u)" -eq 0 && -n "${TRIM_USERNAME:-}" && -n "${TRIM_GROUPNAME:-}" && ! -L "$target" ]]; then
+        chown "${TRIM_USERNAME}:${TRIM_GROUPNAME}" -- "$target" 2>/dev/null || true
+    fi
+}
+
+direct_init_directory() {
+    local dir="$1"
+    if [[ -L "$dir" ]]; then
+        echo "直连配置目录不能是符号链接。" >&2
+        return 1
+    fi
+    (umask 077; mkdir -p -- "$dir" && chmod 0700 "$dir")
+    direct_sync_owner "$dir"
+}
+
+direct_validate_wizard() {
+    local LC_ALL=C action="${wizard_direct_action:-keep}" token="${wizard_direct_token:-}" url="${wizard_direct_public_url:-}"
+    case "$action" in
+    keep|disable) return 0 ;;
+    enable)
+        if ! [[ "$token" =~ ^[A-Za-z0-9_-]{32,128}$ ]]; then
+            echo "请用密码管理器生成 32–128 位随机 Token，只含字母、数字、下划线或连字符。" >&2
+            return 1
+        fi
+        # The optional public address is display-only. Allow an HTTPS origin
+        # with an optional port, never credentials, a nested path, or a query.
+        if [[ -n "$url" ]]; then
+            if ! [[ "$url" =~ ^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:([0-9]{1,5}))?/?$ ]]; then
+                echo "分享地址须为 HTTPS 根地址，不能含身份信息、子路径、查询参数或锚点。" >&2
+                return 1
+            fi
+            if [[ -n "${BASH_REMATCH[3]:-}" ]] && (( 10#${BASH_REMATCH[3]} < 1 || 10#${BASH_REMATCH[3]} > 65535 )); then
+                echo "分享地址中的端口无效。" >&2
+                return 1
+            fi
+        fi ;;
+    *) echo "无效的直连配置操作。" >&2; return 1 ;;
+    esac
+}
+
+# Write these values only while the operator is (re)configuring Direct. Atomic
+# same-directory renames avoid partial files. No secret is put in a subprocess
+# argument; the data below is written by the shell's printf builtin.
+direct_write_wizard() (
+    set -eu
+    direct_validate_wizard || exit 1
+    local dir="$1" action="${wizard_direct_action:-keep}" token="${wizard_direct_token:-}" url="${wizard_direct_public_url:-}" tmp name
+    unset wizard_direct_token wizard_direct_public_url
+    [[ "$action" != keep ]] || exit 0
+    direct_init_directory "$dir" || exit 1
+    local names=(enabled)
+    [[ "$action" != enable ]] || names+=(admin-token public-url)
+    for name in "${names[@]}"; do
+        if [[ -L "$dir/$name" || ( -e "$dir/$name" && ! -f "$dir/$name" ) ]]; then
+            echo "应用私有配置中有非普通文件，未更改设置。" >&2
+            exit 1
+        fi
+    done
+    umask 077
+    tmp=$(mktemp -d "$dir/.write.XXXXXXXX") || exit 1
+    trap 'rm -rf -- "$tmp"' EXIT
+    printf '%s\n' false > "$tmp/enabled" || exit 1
+    if [[ "$action" == disable ]]; then
+        mv -f -- "$tmp/enabled" "$dir/enabled" || exit 1
+        direct_sync_owner "$dir/enabled"
+        return
+    fi
+    printf '%s\n' "$token" > "$tmp/admin-token" || exit 1
+    printf '%s\n' "$url" > "$tmp/public-url" || exit 1
+    # A restart in mid-update stays fail-closed instead of activating partial data.
+    mv -f -- "$tmp/enabled" "$dir/enabled" || exit 1
+    mv -f -- "$tmp/admin-token" "$dir/admin-token" || exit 1
+    mv -f -- "$tmp/public-url" "$dir/public-url" || exit 1
+    printf '%s\n' true > "$tmp/enabled" || exit 1
+    mv -f -- "$tmp/enabled" "$dir/enabled" || exit 1
+    direct_sync_owner "$dir/admin-token"
+    direct_sync_owner "$dir/public-url"
+    direct_sync_owner "$dir/enabled"
+)

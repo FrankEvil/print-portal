@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -48,9 +49,9 @@ func (s *Server) resolvePhotoInputs(r *http.Request, dir string) ([]printmode.Ph
 			if path == "" {
 				return nil, fmt.Errorf("缺少 NAS 路径")
 			}
-			real, err := filepath.EvalSymlinks(path)
-			if err != nil || !s.allowedNASPath(real) {
-				return nil, fmt.Errorf("NAS 文件不在允许的目录内")
+			real, err := s.resolveNASInput(r, path)
+			if err != nil {
+				return nil, errNASForbidden
 			}
 			ext := strings.ToLower(filepath.Ext(real))
 			if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
@@ -108,6 +109,10 @@ func (s *Server) handlePrintModePhotos(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	inputs, err := s.resolvePhotoInputs(r, dir)
+	if errors.Is(err, errNASForbidden) {
+		writeError(w, 403, "path_forbidden", errNASForbidden.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_file", err.Error())
 		return
@@ -130,7 +135,7 @@ func (s *Server) handlePrintModePhotos(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "compose_failed", err.Error())
 		return
 	}
-	previewID := s.registerPreviewFile(out, "图片打印.pdf")
+	previewID := s.registerPreview(r, out, "图片打印.pdf", "composed")
 	success = true
 	writeJSON(w, http.StatusOK, map[string]any{"preview_id": previewID, "page_count": result.PageCount})
 }
@@ -165,6 +170,10 @@ func (s *Server) handlePrintModePhotosManual(w http.ResponseWriter, r *http.Requ
 		}
 	}()
 	inputs, err := s.resolvePhotoInputs(r, dir)
+	if errors.Is(err, errNASForbidden) {
+		writeError(w, 403, "path_forbidden", errNASForbidden.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, "invalid_file", err.Error())
 		return
@@ -178,7 +187,7 @@ func (s *Server) handlePrintModePhotosManual(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusUnprocessableEntity, "compose_failed", err.Error())
 		return
 	}
-	previewID := s.registerPreviewFile(out, "图片拼贴.pdf")
+	previewID := s.registerPreview(r, out, "图片拼贴.pdf", "composed")
 	success = true
 	writeJSON(w, http.StatusOK, map[string]any{"preview_id": previewID, "page_count": result.PageCount})
 }
@@ -242,8 +251,8 @@ func (s *Server) handlePrintModeBooklet(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	} else if nasPath := strings.TrimSpace(r.FormValue("nas_path")); nasPath != "" {
-		real, err := filepath.EvalSymlinks(nasPath)
-		if err != nil || !s.allowedNASPath(real) {
+		real, err := s.resolveNASInput(r, nasPath)
+		if err != nil {
 			writeError(w, http.StatusForbidden, "path_forbidden", "NAS 文件不在允许的目录内")
 			return
 		}
@@ -270,9 +279,9 @@ func (s *Server) handlePrintModeBooklet(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusUnprocessableEntity, "compose_failed", err.Error())
 		return
 	}
-	previewID := s.registerPreviewFile(result.PreviewPDF, "书籍打印.pdf")
-	frontID := s.registerPreviewFile(result.FrontPDF, "书籍正面.pdf")
-	backID := s.registerPreviewFile(result.BackPDF, "书籍反面.pdf")
+	previewID := s.registerPreview(r, result.PreviewPDF, "书籍打印.pdf", "composed")
+	frontID := s.registerPreview(r, result.FrontPDF, "书籍正面.pdf", "composed")
+	backID := s.registerPreview(r, result.BackPDF, "书籍反面.pdf", "composed")
 	success = true
 	writeJSON(w, http.StatusOK, map[string]any{
 		"preview_id": previewID, "front_preview_id": frontID, "back_preview_id": backID,
@@ -321,8 +330,8 @@ func (s *Server) handlePrintModeLongImage(w http.ResponseWriter, r *http.Request
 			return
 		}
 	} else if nasPath := strings.TrimSpace(r.FormValue("nas_path")); nasPath != "" {
-		real, err := filepath.EvalSymlinks(nasPath)
-		if err != nil || !s.allowedNASPath(real) {
+		real, err := s.resolveNASInput(r, nasPath)
+		if err != nil {
 			writeError(w, http.StatusForbidden, "path_forbidden", "NAS 文件不在允许的目录内")
 			return
 		}
@@ -369,7 +378,7 @@ func (s *Server) handlePrintModeLongImage(w http.ResponseWriter, r *http.Request
 	if base == "" {
 		base = "长图分页"
 	}
-	previewID := s.registerPreviewFile(out, base+"-分页.pdf")
+	previewID := s.registerPreview(r, out, base+"-分页.pdf", "composed")
 	success = true
 	writeJSON(w, http.StatusOK, map[string]any{
 		"preview_id": previewID,

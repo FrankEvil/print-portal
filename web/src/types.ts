@@ -221,7 +221,9 @@ export interface SharingPrinter {
 }
 
 export interface SharingInfo {
+  direct_web_url?: string
   auth_mode?: 'token' | 'fnos'
+  deploy_mode?: 'token' | 'fnos'
   public_host: string
   cups_port: string
   web_port: string
@@ -247,4 +249,6 @@ export interface AuthConfig {
   mode: 'token' | 'fnos'
   token_login: boolean
   auth_required: boolean
+  base_path: string
+  capabilities: { nas_picker: boolean }
 }
