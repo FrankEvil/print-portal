@@ -222,11 +222,7 @@ docker compose -f docker-compose.standalone.yml up -d
 docker compose up -d --build
 ```
 
-fnOS 用户使用 fpk：
-
-```text
-dist/print-portal_0.7.3_all.fpk
-```
+fnOS 用户在 [GitHub Releases](https://github.com/FrankEvil/print-portal/releases/latest) 下载 Assets 中的通用 FPK（x86_64 / ARM64），然后在应用中心手动安装。Source code 是源码压缩包，不是安装包。
 
 普通 Docker 启动后访问（飞牛 FPK 从应用中心打开，普通浏览器接入见[双入口说明](docs/FNOS_DIRECT.md)）：
 

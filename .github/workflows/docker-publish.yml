@@ -1,4 +1,4 @@
-name: Publish Docker image
+name: Publish Docker image and fnOS FPK
 
 on:
   push:
@@ -13,6 +13,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      acr_enabled: ${{ steps.acr.outputs.enabled }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -64,7 +66,7 @@ jobs:
           images: ${{ steps.acr.outputs.images }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest
+            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
 
       - name: Build and push
@@ -80,3 +82,87 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  verify-fpk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Test fnOS configuration lifecycle and release logic
+        run: |
+          bash deployments/tests/fnos-direct.sh
+          bash deployments/tests/fnos-release.sh
+      - name: Verify both package registry variants
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' deployments/fnos-app/print-portal/fnos/manifest | tr -d '[:space:]')"
+          for registry in registry.cn-hangzhou.aliyuncs.com ghcr.io; do
+            fpk="$(VERSION="$version" PLATFORM=all IMAGE_REGISTRY="$registry" bash scripts/build-fpk.sh)"
+            python3 scripts/verify-fpk.py "$fpk" "$version" "$registry"
+          done
+
+  release-fpk:
+    # A normal main push or manual branch run never creates a release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, verify-fpk]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: fpk-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Validate publicly accessible release images
+        id: image
+        env:
+          TAG: ${{ github.ref_name }}
+          ACR_ENABLED: ${{ needs.build.outputs.acr_enabled }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          version="${TAG#v}"
+          # This job intentionally has no registry login. The package must work
+          # for a new user who has no registry credentials.
+          docker buildx imagetools inspect --raw "ghcr.io/frankevil/print-portal:$version" > "$RUNNER_TEMP/ghcr.json"
+          registry=ghcr.io
+          if [ "$ACR_ENABLED" = true ] && docker buildx imagetools inspect --raw "registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:$version" > "$RUNNER_TEMP/acr.json"; then
+            if python3 scripts/verify-image-index.py "$RUNNER_TEMP/ghcr.json" "$RUNNER_TEMP/acr.json"; then
+              registry=registry.cn-hangzhou.aliyuncs.com
+            else
+              echo "::warning::ACR does not match the GHCR release. Using GHCR for the FPK."
+            fi
+          fi
+          python3 scripts/verify-image-index.py "$RUNNER_TEMP/ghcr.json"
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build and validate universal FPK
+        env:
+          VERSION: ${{ steps.image.outputs.version }}
+          IMAGE_REGISTRY: ${{ steps.image.outputs.registry }}
+        run: |
+          set -euo pipefail
+          fpk="$(PLATFORM=all bash scripts/build-fpk.sh)"
+          python3 scripts/verify-fpk.py "$fpk" "$VERSION" "$IMAGE_REGISTRY"
+          (cd dist && sha256sum "print-portal_${VERSION}_all.fpk" > "print-portal_${VERSION}_all.fpk.sha256")
+      - name: Save verified release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: print-portal-${{ steps.image.outputs.version }}-fnos
+          path: |
+            dist/print-portal_${{ steps.image.outputs.version }}_all.fpk
+            dist/print-portal_${{ steps.image.outputs.version }}_all.fpk.sha256
+          if-no-files-found: error
+      - name: Publish release and verify download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.image.outputs.version }}
+          IMAGE_REGISTRY: ${{ steps.image.outputs.registry }}
+        run: bash scripts/release-fpk.sh "$TAG" "dist/print-portal_${VERSION}_all.fpk" "$IMAGE_REGISTRY"

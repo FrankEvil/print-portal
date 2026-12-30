@@ -101,7 +101,7 @@ VERSION=0.7.3 PLATFORM=all bash scripts/build-fpk.sh
 
 ## 6. 当前本地测试包
 
-本仓库 `dist/print-portal_0.7.3_all.fpk` 是当前发布包（`platform=all`，同时支持 x86 与 ARM64 fnOS），默认镜像地址为 `registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.7.3`（包含 `linux/amd64` + `linux/arm64` 双架构镜像与双入口配置向导）。
+[GitHub Releases](https://github.com/FrankEvil/print-portal/releases/latest) 的 Assets 提供通用 FPK 下载；本地 `dist/print-portal_0.7.3_all.fpk` 为对应构建产物（`platform=all`，同时支持 x86 与 ARM64 fnOS），默认镜像地址为 `registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:0.7.3`（包含 `linux/amd64` + `linux/arm64` 双架构镜像与双入口配置向导）。
 
 正式上架前请完成：
 
@@ -112,7 +112,7 @@ VERSION=0.7.3 PLATFORM=all bash scripts/build-fpk.sh
 - [ ] 在 fnOS 上实际安装测试
 - [ ] 确认 8088 / 8631 端口和防火墙规则
 
-## 7. GitHub Actions 自动构建镜像
+## 7. GitHub Actions 自动构建镜像和发布 FPK
 
 仓库已包含：
 
@@ -137,3 +137,20 @@ registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:sha-<commit>
 ```
 
 首次发布后，需要在 GitHub Packages 页面及阿里云 ACR 仓库中把镜像设置为 **公开（Public）**，否则 fnOS 应用中心无法匿名拉取。
+
+
+### 自动发布流程
+
+- 向远端推送 `vX.Y.Z` 标签（可带预发布后缀）后，Actions 构建并推送 amd64 / arm64 镜像，执行 FPK 打包与配置测试。
+- 镜像构建成功且 GHCR 的双架构清单公开可访问后，自动选择镜像源：仅在 ACR 参与本次构建、公开可访问且两种架构镜像清单与 GHCR 一致时使用 ACR；否则使用 GHCR。FPK 的 Compose 和预拉取脚本保持同一默认源。
+- 生成通用 `print-portal_<version>_all.fpk` 与 SHA-256 文件，并在已有 Git 标签上自动创建 GitHub Release、上传附件及复核公开下载文件。已发布的同名 FPK 不会被覆盖；已存在的草稿也不会被自动公开。
+- 普通 main 分支推送仍只发布镜像、验证 FPK 配置，不创建 Release。可在 Actions 中查看结果；包结构和镜像清单验证不等于真机安装测试。
+
+以后只需打标签并推送（实际版本号以本次发布为准）：
+
+```bash
+git tag v0.7.4
+git push origin v0.7.4
+```
+
+本地构建时依然默认 ACR；若需要指定 GHCR，可使用 `IMAGE_REGISTRY=ghcr.io VERSION=0.7.4 PLATFORM=all bash scripts/build-fpk.sh`。

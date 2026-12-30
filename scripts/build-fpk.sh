@@ -9,6 +9,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="${VERSION:-}"
 PLATFORM="${PLATFORM:-all}"
+IMAGE_REGISTRY="${IMAGE_REGISTRY:-registry.cn-hangzhou.aliyuncs.com}"
+case "$IMAGE_REGISTRY" in
+  registry.cn-hangzhou.aliyuncs.com|ghcr.io) ;;
+  *) echo "unsupported IMAGE_REGISTRY: $IMAGE_REGISTRY" >&2; exit 1 ;;
+esac
 
 if [ -z "$VERSION" ]; then
   VERSION="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' \
@@ -28,7 +33,9 @@ mkdir -p "$OUT_DIR"
 
 # app.tgz holds the compose file and the web UI definition.
 mkdir -p "$WORK/app/docker" "$WORK/app/ui"
-sed "s/\${VERSION}/${VERSION}/g" "$APP_DIR/docker/docker-compose.yaml" > "$WORK/app/docker/docker-compose.yaml"
+sed -e "s/\${VERSION}/${VERSION}/g" \
+    -e "s|registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal|$IMAGE_REGISTRY/frankevil/print-portal|g" \
+    "$APP_DIR/docker/docker-compose.yaml" > "$WORK/app/docker/docker-compose.yaml"
 cp -a "$APP_DIR/ui/." "$WORK/app/ui/"
 tar -czf "$WORK/app.tgz" -C "$WORK/app" docker ui
 
@@ -39,6 +46,9 @@ STAGE="$WORK/fpk"
 mkdir -p "$STAGE"
 cp "$WORK/app.tgz" "$STAGE/app.tgz"
 cp -a "$APP_DIR/cmd" "$STAGE/cmd"
+# Keep the lifecycle hooks and Compose default pointed at the same registry.
+sed -e "s|^DEFAULT_IMAGE_REGISTRY=.*|DEFAULT_IMAGE_REGISTRY=$IMAGE_REGISTRY|" \
+    "$APP_DIR/cmd/service-setup" > "$STAGE/cmd/service-setup"
 cp -a "$APP_DIR/config" "$STAGE/config"
 cp -a "$APP_DIR/ui" "$STAGE/ui"
 cp -a "$APP_DIR/wizard" "$STAGE/wizard" 2>/dev/null || true

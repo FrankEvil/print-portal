@@ -1,6 +1,6 @@
 services:
   print-portal:
-    # 默认使用阿里云杭州 ACR 国内直连镜像，并由 cmd/service-setup 在安装前支持多源兜底预拉取；
+    # 打包时选择已验证的默认镜像源，并由 cmd/service-setup 在安装前支持多源兜底预拉取；
     # 如需指定其他仓库，可设置 PRINT_PORTAL_IMAGE 覆盖。
     image: ${PRINT_PORTAL_IMAGE:-registry.cn-hangzhou.aliyuncs.com/frankevil/print-portal:${VERSION}}
     pull_policy: missing
